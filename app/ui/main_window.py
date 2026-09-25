@@ -1,0 +1,618 @@
+import time
+from typing import Optional
+from PyQt6.QtWidgets import (
+    QMainWindow, QSplitter, QStatusBar, QFileDialog, QMessageBox,
+    QApplication, QMenu, QDialog
+)
+from PyQt6.QtCore import Qt, QTimer, QUrl
+from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices
+
+try:
+    from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
+    HAS_PRINT_SUPPORT = True
+except ImportError:
+    HAS_PRINT_SUPPORT = False
+
+from app.config import config
+from app.core.storage import storage
+from app.core.exporter import Exporter
+from app.ui.sidebar import NotesSidebar
+from app.ui.editor import DocumentEditor
+from app.ui.ribbon import RibbonBar
+from app.ui.ai_panel import AIPanel
+from app.ui.model_dialog import ModelDialog
+from app.ui.style import get_stylesheet
+from app.ui.icons import get_fa_icon, get_zoom_icon
+
+
+class MainWindow(QMainWindow):
+    """Main desktop application window for Skynotes."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Skynotes by Neuraon - Offline Word & Local AI")
+        self.resize(1380, 860)
+        self.setMinimumSize(960, 600)
+
+        self.current_note_id: Optional[int] = None
+        self.is_loading_note = False
+
+        self.sidebar_last_width = 260
+        self.ai_panel_last_width = 320
+
+        self.has_unsaved_changes = False
+        self.first_unsaved_time: Optional[float] = None
+
+        # Auto-save timer (5 seconds)
+        auto_save_ms = 5000
+        config.set("auto_save_interval", auto_save_ms)
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.setInterval(auto_save_ms)
+        self.save_timer.timeout.connect(self._auto_save_current_note)
+
+        self._init_ui()
+        self._setup_menu_bar()
+        self._apply_theme()
+
+        # Load first note on startup
+        self.sidebar.select_first_note()
+
+    def _init_ui(self):
+        # 1. Editor Canvas
+        self.editor = DocumentEditor()
+        self.editor.note_modified.connect(self._on_editor_modified)
+        self.editor.ai_requested.connect(self._on_editor_ai_requested)
+        self.editor.ai_preset_requested.connect(self._on_editor_preset_requested)
+
+        # 2. Word-like Ribbon Bar
+        self.ribbon = RibbonBar(self.editor.text_edit, self)
+        self.ribbon.page_size_changed.connect(self.editor.set_page_size)
+        self.ribbon.margins_changed.connect(self.editor.set_margins)
+        self.ribbon.zoom_changed.connect(self.editor.set_zoom)
+        self.editor.zoom_changed.connect(self.ribbon.set_zoom_text)
+        self.ribbon.toggle_sidebar_clicked.connect(self._toggle_sidebar)
+        self.ribbon.toggle_ai_clicked.connect(self._toggle_ai_panel)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.ribbon)
+
+        # 3. Sidebar (Notes & Folders)
+        self.sidebar = NotesSidebar(self)
+        self.sidebar.note_selected.connect(self._load_note)
+        self.sidebar.note_deleted.connect(self._on_note_deleted)
+        self.sidebar.note_renamed.connect(self._on_note_renamed)
+        self.sidebar.collapse_requested.connect(self._collapse_sidebar)
+
+        # 4. AI Assistant Panel
+        self.ai_panel = AIPanel(self._get_active_note_data, self)
+        self.ai_panel.insert_to_note_requested.connect(self._on_insert_ai_text)
+        self.ai_panel.replace_selection_requested.connect(self._on_replace_ai_selection)
+        self.ai_panel.open_model_settings_requested.connect(self._open_model_dialog)
+        self.ai_panel.collapse_requested.connect(self._collapse_ai_panel)
+
+        # 5. Main Horizontal Splitter (with visible draggable handles)
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setHandleWidth(6)
+        self.splitter.addWidget(self.sidebar)
+        self.splitter.addWidget(self.editor)
+        self.splitter.addWidget(self.ai_panel)
+
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setStretchFactor(2, 0)
+
+        # Give the document the workspace by default; open AI only when requested.
+        self.ai_panel.hide()
+        self.splitter.setSizes([260, 1100, 0])
+        self.ribbon.set_ai_checked(False)
+        self.splitter.setCollapsible(0, False)
+        self.splitter.setCollapsible(1, False)
+        self.splitter.setCollapsible(2, True)
+
+        self.setCentralWidget(self.splitter)
+
+        # 6. Status Bar
+        self.status_bar = QStatusBar()
+        self.setStatusBar(self.status_bar)
+        self.status_bar.showMessage("Ready | 100% Offline Mode Active")
+
+    def _setup_menu_bar(self):
+        menubar = self.menuBar()
+        theme = config.get("theme", "dark")
+
+        # File Menu
+        menu_file = menubar.addMenu("&File")
+
+        self.action_new = QAction("&New Note", self)
+        self.action_new.setShortcut(QKeySequence.StandardKey.New)
+        self.action_new.triggered.connect(self.sidebar._create_new_note)
+        menu_file.addAction(self.action_new)
+
+        self.action_save = QAction("&Save Note", self)
+        self.action_save.setShortcut(QKeySequence.StandardKey.Save)
+        self.action_save.triggered.connect(self._save_current_note_now)
+        menu_file.addAction(self.action_save)
+
+        menu_file.addSeparator()
+
+        self.action_print = QAction("&Print...", self)
+        self.action_print.setShortcut(QKeySequence("Ctrl+P"))
+        self.action_print.triggered.connect(self._print_document)
+        menu_file.addAction(self.action_print)
+
+        self.action_pdf = QAction("Export to &PDF...", self)
+        self.action_pdf.setShortcut(QKeySequence("Ctrl+Shift+E"))
+        self.action_pdf.triggered.connect(self._export_pdf)
+        menu_file.addAction(self.action_pdf)
+
+        self.action_html = QAction("Export to &HTML...", self)
+        self.action_html.triggered.connect(self._export_html)
+        menu_file.addAction(self.action_html)
+
+        self.action_txt = QAction("Export to &Text...", self)
+        self.action_txt.triggered.connect(self._export_txt)
+        menu_file.addAction(self.action_txt)
+
+        menu_file.addSeparator()
+
+        self.action_exit = QAction("E&xit", self)
+        self.action_exit.triggered.connect(self.close)
+        menu_file.addAction(self.action_exit)
+
+        # Edit Menu
+        menu_edit = menubar.addMenu("&Edit")
+
+        self.action_undo = QAction("&Undo", self)
+        self.action_undo.setShortcut(QKeySequence.StandardKey.Undo)
+        self.action_undo.triggered.connect(self.editor.text_edit.undo)
+        menu_edit.addAction(self.action_undo)
+
+        self.action_redo = QAction("&Redo", self)
+        self.action_redo.setShortcut(QKeySequence.StandardKey.Redo)
+        self.action_redo.triggered.connect(self.editor.text_edit.redo)
+        menu_edit.addAction(self.action_redo)
+
+        menu_edit.addSeparator()
+
+        self.action_cut = QAction("Cu&t", self)
+        self.action_cut.setShortcut(QKeySequence.StandardKey.Cut)
+        self.action_cut.triggered.connect(self.editor.text_edit.cut)
+        menu_edit.addAction(self.action_cut)
+
+        self.action_copy = QAction("&Copy", self)
+        self.action_copy.setShortcut(QKeySequence.StandardKey.Copy)
+        self.action_copy.triggered.connect(self.editor.text_edit.copy)
+        menu_edit.addAction(self.action_copy)
+
+        self.action_paste = QAction("&Paste", self)
+        self.action_paste.setShortcut(QKeySequence.StandardKey.Paste)
+        self.action_paste.triggered.connect(self.editor.text_edit.paste)
+        menu_edit.addAction(self.action_paste)
+
+        self.action_select_all = QAction("Select &All", self)
+        self.action_select_all.setShortcut(QKeySequence.StandardKey.SelectAll)
+        self.action_select_all.triggered.connect(self.editor.text_edit.selectAll)
+        menu_edit.addAction(self.action_select_all)
+
+        menu_edit.addSeparator()
+
+        # AI Edit Options inside Edit Menu
+        self.menu_ai_edits = menu_edit.addMenu("&AI Edits & Code")
+
+        self.action_ai_suggest = QAction("Suggest &Edits for Document", self)
+        self.action_ai_suggest.triggered.connect(lambda: self._trigger_ai_panel_task("suggest_edits"))
+        self.menu_ai_edits.addAction(self.action_ai_suggest)
+
+        self.action_ai_code = QAction("Generate / Explain &Code", self)
+        self.action_ai_code.triggered.connect(lambda: self._trigger_ai_panel_task("code"))
+        self.menu_ai_edits.addAction(self.action_ai_code)
+
+        self.action_ai_polish = QAction("&Polish & Fix Grammar", self)
+        self.action_ai_polish.triggered.connect(lambda: self._trigger_ai_panel_task("polish"))
+        self.menu_ai_edits.addAction(self.action_ai_polish)
+
+        self.action_ai_summarize = QAction("&Summarize in AI Panel", self)
+        self.action_ai_summarize.triggered.connect(lambda: self._trigger_ai_panel_task("summarize"))
+        self.menu_ai_edits.addAction(self.action_ai_summarize)
+
+        # AI Menu
+        menu_ai = menubar.addMenu("&AI Intelligence")
+
+        self.action_copilot = QAction("&AI Assistant (Ctrl+K)...", self)
+        self.action_copilot.setShortcut(QKeySequence("Ctrl+K"))
+        self.action_copilot.triggered.connect(self._on_copilot_shortcut)
+        menu_ai.addAction(self.action_copilot)
+
+        self.action_ai_suggest_main = QAction("&Suggest Edits to Document", self)
+        self.action_ai_suggest_main.triggered.connect(lambda: self._trigger_ai_panel_task("suggest_edits"))
+        menu_ai.addAction(self.action_ai_suggest_main)
+
+        self.action_ai_code_main = QAction("Generate / Explain &Code", self)
+        self.action_ai_code_main.triggered.connect(lambda: self._trigger_ai_panel_task("code"))
+        menu_ai.addAction(self.action_ai_code_main)
+
+        menu_ai.addSeparator()
+
+        self.action_model = QAction("&Manage GGUF Model...", self)
+        self.action_model.setShortcut(QKeySequence("Ctrl+M"))
+        self.action_model.triggered.connect(self._open_model_dialog)
+        menu_ai.addAction(self.action_model)
+
+        self.action_toggle_ai = QAction("Toggle &AI Side Panel", self)
+        self.action_toggle_ai.setShortcut(QKeySequence("Ctrl+Shift+A"))
+        self.action_toggle_ai.triggered.connect(self._toggle_ai_panel)
+        menu_ai.addAction(self.action_toggle_ai)
+
+        # View Menu
+        menu_view = menubar.addMenu("&View")
+
+        self.action_toggle_sidebar = QAction("Toggle &Notes Sidebar", self)
+        self.action_toggle_sidebar.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        self.action_toggle_sidebar.triggered.connect(self._toggle_sidebar)
+        menu_view.addAction(self.action_toggle_sidebar)
+        menu_view.addAction(self.action_toggle_ai)
+
+        menu_view.addSeparator()
+
+        self.action_dots = QAction("Show &Desk Dot Grid", self)
+        self.action_dots.setCheckable(True)
+        self.action_dots.setChecked(config.get("show_canvas_dots", False))
+        self.action_dots.toggled.connect(self._toggle_canvas_dots)
+        menu_view.addAction(self.action_dots)
+
+        self.action_theme = QAction("Toggle &Dark / Light Theme", self)
+        self.action_theme.triggered.connect(self._toggle_theme)
+        menu_view.addAction(self.action_theme)
+
+        menu_view.addSeparator()
+
+        self.action_zoom_in = QAction("Zoom &In", self)
+        self.action_zoom_in.setShortcuts([QKeySequence("Ctrl+="), QKeySequence("Ctrl++")])
+        self.action_zoom_in.triggered.connect(self.editor.zoom_in)
+        menu_view.addAction(self.action_zoom_in)
+
+        self.action_zoom_out = QAction("Zoom &Out", self)
+        self.action_zoom_out.setShortcut(QKeySequence("Ctrl+-"))
+        self.action_zoom_out.triggered.connect(self.editor.zoom_out)
+        menu_view.addAction(self.action_zoom_out)
+
+        self.action_zoom_reset = QAction("&Reset Zoom (100%)", self)
+        self.action_zoom_reset.setShortcut(QKeySequence("Ctrl+0"))
+        self.action_zoom_reset.triggered.connect(self.editor.reset_zoom)
+        menu_view.addAction(self.action_zoom_reset)
+
+        # Help Menu
+        menu_help = menubar.addMenu("&Help")
+        self.action_about = QAction("&About Skynotes", self)
+        self.action_about.triggered.connect(self._show_about_dialog)
+        menu_help.addAction(self.action_about)
+
+        self.action_github = QAction("Neuraon on &GitHub...", self)
+        self.action_github.triggered.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/neuraon")))
+        menu_help.addAction(self.action_github)
+
+        self._apply_menu_icons(theme)
+
+    def _apply_menu_icons(self, theme: str):
+        if not hasattr(self, "action_new"):
+            return
+        self.action_new.setIcon(get_fa_icon("plus", theme, 16))
+        self.action_save.setIcon(get_fa_icon("file", theme, 16))
+        self.action_print.setIcon(get_fa_icon("print", theme, 16))
+        self.action_pdf.setIcon(get_fa_icon("file_pdf", theme, 16))
+        self.action_html.setIcon(get_fa_icon("code", theme, 16))
+        self.action_txt.setIcon(get_fa_icon("file", theme, 16))
+        self.action_exit.setIcon(get_fa_icon("xmark", theme, 16))
+
+        self.action_undo.setIcon(get_fa_icon("undo", theme, 16))
+        self.action_redo.setIcon(get_fa_icon("redo", theme, 16))
+        self.action_cut.setIcon(get_fa_icon("scissors", theme, 16))
+        self.action_copy.setIcon(get_fa_icon("copy", theme, 16))
+        self.action_paste.setIcon(get_fa_icon("clipboard", theme, 16))
+        self.action_select_all.setIcon(get_fa_icon("grid", theme, 16))
+
+        self.action_ai_suggest.setIcon(get_fa_icon("sparkles", theme, 16))
+        self.action_ai_code.setIcon(get_fa_icon("code", theme, 16))
+        self.action_ai_polish.setIcon(get_fa_icon("pen", theme, 16))
+        self.action_ai_summarize.setIcon(get_fa_icon("align_left", theme, 16))
+        if hasattr(self, "menu_ai_edits"):
+            self.menu_ai_edits.setIcon(get_fa_icon("sparkles", theme, 16))
+
+        self.action_copilot.setIcon(get_fa_icon("sparkles", theme, 16))
+        self.action_ai_suggest_main.setIcon(get_fa_icon("sparkles", theme, 16))
+        self.action_ai_code_main.setIcon(get_fa_icon("code", theme, 16))
+        self.action_model.setIcon(get_fa_icon("gear", theme, 16))
+        self.action_toggle_ai.setIcon(get_fa_icon("robot", theme, 16))
+
+        self.action_toggle_sidebar.setIcon(get_fa_icon("file", theme, 16))
+        self.action_dots.setIcon(get_fa_icon("grid", theme, 16))
+        self.action_theme.setIcon(get_fa_icon("sun" if theme == "dark" else "moon", theme, 16))
+        self.action_zoom_in.setIcon(get_zoom_icon(theme, "in", 16))
+        self.action_zoom_out.setIcon(get_zoom_icon(theme, "out", 16))
+        self.action_zoom_reset.setIcon(get_fa_icon("magnifying_glass", theme, 16))
+
+        self.action_about.setIcon(get_fa_icon("info", theme, 16))
+        self.action_github.setIcon(get_fa_icon("code", theme, 16))
+
+    def _apply_theme(self):
+        theme = config.get("theme", "dark")
+        self.setStyleSheet(get_stylesheet(theme))
+        if hasattr(self, "editor") and hasattr(self.editor, "set_theme"):
+            self.editor.set_theme(theme)
+        elif hasattr(self, "editor") and hasattr(self.editor, "page_container"):
+            self.editor.page_container.set_theme(theme)
+        if hasattr(self, "ribbon") and hasattr(self.ribbon, "apply_theme"):
+            self.ribbon.apply_theme(theme)
+        elif hasattr(self, "ribbon") and hasattr(self.ribbon, "apply_theme_icons"):
+            self.ribbon.apply_theme_icons(theme)
+        if hasattr(self, "sidebar") and hasattr(self.sidebar, "apply_theme"):
+            self.sidebar.apply_theme(theme)
+        elif hasattr(self, "sidebar") and hasattr(self.sidebar, "apply_theme_icons"):
+            self.sidebar.apply_theme_icons(theme)
+        if hasattr(self, "ai_panel") and hasattr(self.ai_panel, "apply_theme"):
+            self.ai_panel.apply_theme(theme)
+        elif hasattr(self, "ai_panel") and hasattr(self.ai_panel, "apply_theme_icons"):
+            self.ai_panel.apply_theme_icons(theme)
+        self._apply_menu_icons(theme)
+
+    def _toggle_theme(self):
+        current = config.get("theme", "dark")
+        new_theme = "light" if current == "dark" else "dark"
+        config.set("theme", new_theme)
+        self._apply_theme()
+
+    def _toggle_canvas_dots(self, checked: bool):
+        if hasattr(self, "editor") and hasattr(self.editor, "page_container"):
+            self.editor.page_container.set_show_dots(checked)
+
+    def _load_note(self, note_id: int):
+        # Save previous note if modified
+        if self.current_note_id and self.current_note_id != note_id and self.has_unsaved_changes:
+            self._save_current_note_now()
+
+        note = storage.get_note(note_id)
+        if not note:
+            return
+
+        self.is_loading_note = True
+        self.current_note_id = note_id
+        self.has_unsaved_changes = False
+        self.first_unsaved_time = None
+        self.editor.set_content(note["title"], note["content_html"])
+        self.is_loading_note = False
+        self.status_bar.showMessage(f"Loaded: {note['title']}", 2500)
+
+    def _on_editor_modified(self):
+        if self.is_loading_note:
+            return
+        self.has_unsaved_changes = True
+        now = time.time()
+        if self.first_unsaved_time is None:
+            self.first_unsaved_time = now
+
+        # If changes have been pending for 5 seconds or more, save immediately
+        if now - self.first_unsaved_time >= 5.0:
+            self.save_timer.stop()
+            self._auto_save_current_note()
+        else:
+            # Otherwise keep the 5-second auto-save countdown active
+            if not self.save_timer.isActive():
+                self.save_timer.start(5000)
+
+    def _auto_save_current_note(self):
+        if not self.current_note_id or not self.has_unsaved_changes:
+            return
+
+        title = self.editor.get_title()
+        html = self.editor.get_html()
+        plain = self.editor.get_plain_text()
+
+        storage.update_note(
+            self.current_note_id,
+            title=title,
+            content_html=html,
+            content_plain=plain
+        )
+        self.has_unsaved_changes = False
+        self.first_unsaved_time = None
+        self.editor.set_saved_status("Saved")
+        self.status_bar.showMessage("Auto-saved (5s)", 2000)
+        self.sidebar.refresh_notes()
+
+    def _save_current_note_now(self):
+        self.save_timer.stop()
+        if not self.current_note_id:
+            return
+
+        title = self.editor.get_title()
+        html = self.editor.get_html()
+        plain = self.editor.get_plain_text()
+
+        storage.update_note(
+            self.current_note_id,
+            title=title,
+            content_html=html,
+            content_plain=plain
+        )
+        self.has_unsaved_changes = False
+        self.first_unsaved_time = None
+        self.editor.set_saved_status("Saved")
+        self.status_bar.showMessage("Note saved successfully.", 2000)
+        self.sidebar.refresh_notes()
+
+    def _on_note_deleted(self, note_id: int):
+        if self.current_note_id == note_id:
+            self.current_note_id = None
+            if self.sidebar.notes_list.count() > 0:
+                self.sidebar.select_first_note()
+            else:
+                self.is_loading_note = True
+                self.editor.set_content("Untitled Note", "")
+                self.is_loading_note = False
+                self.has_unsaved_changes = False
+                self.first_unsaved_time = None
+
+    def _on_note_renamed(self, note_id: int, title: str):
+        if self.current_note_id == note_id:
+            self.editor.title_input.setText(title)
+
+    def _get_active_note_data(self) -> dict:
+        return {
+            "id": self.current_note_id,
+            "title": self.editor.get_title(),
+            "plain_text": self.editor.get_plain_text(),
+            "selected_text": self.editor.get_selected_text()
+        }
+
+    def _on_insert_ai_text(self, text: str):
+        self.editor.insert_text("\n\n" + text)
+        self.status_bar.showMessage("AI response inserted into document.", 2500)
+
+    def _on_replace_ai_selection(self, text: str):
+        cursor = self.editor.text_edit.textCursor()
+        cursor.insertText(text)
+        self.editor.text_edit.setTextCursor(cursor)
+        self.status_bar.showMessage("Selection replaced with AI suggestion.", 2500)
+
+    def _trigger_ai_panel_task(self, task_type: str):
+        self._show_ai_panel()
+        self.ai_panel.execute_task_from_menu(task_type)
+
+    def _on_copilot_shortcut(self):
+        self._show_ai_panel()
+        selected = self.editor.get_selected_text()
+        if selected:
+            self.ai_panel.txt_input.setPlainText(f"Regarding: \"{selected}\"\n")
+        self.ai_panel.txt_input.setFocus()
+
+    def _on_editor_ai_requested(self, selected_text: str, surrounding_text: str):
+        self._show_ai_panel()
+        if selected_text:
+            self.ai_panel.txt_input.setPlainText(f"Rewrite or improve this text:\n\n\"{selected_text}\"")
+        self.ai_panel.txt_input.setFocus()
+
+    def _on_editor_preset_requested(self, instruction: str, selected_text: str):
+        self._show_ai_panel()
+        prompt = f"{instruction}\n\nSelected text:\n\"{selected_text}\"" if selected_text else instruction
+        self.ai_panel.txt_input.setPlainText(prompt)
+        self.ai_panel.txt_input.setFocus()
+
+    def _open_model_dialog(self):
+        dialog = ModelDialog(self)
+        dialog.model_loaded.connect(lambda name: self.ai_panel.update_model_status())
+        dialog.exec()
+
+    def _show_sidebar(self):
+        self.sidebar.show()
+        sizes = self.splitter.sizes()
+        if len(sizes) >= 3:
+            w = max(240, self.sidebar_last_width)
+            sizes[0] = w
+            if sizes[1] > w + 300:
+                sizes[1] -= w
+            self.splitter.setSizes(sizes)
+        self.ribbon.set_sidebar_checked(True)
+
+    def _collapse_sidebar(self):
+        sizes = self.splitter.sizes()
+        if len(sizes) >= 1 and sizes[0] > 50:
+            self.sidebar_last_width = sizes[0]
+        self.sidebar.hide()
+        self.ribbon.set_sidebar_checked(False)
+
+    def _toggle_sidebar(self):
+        if self.sidebar.isVisible():
+            self._collapse_sidebar()
+        else:
+            self._show_sidebar()
+
+    def _show_ai_panel(self):
+        self.ai_panel.show()
+        sizes = self.splitter.sizes()
+        if len(sizes) >= 3:
+            w = max(280, self.ai_panel_last_width)
+            sizes[2] = w
+            if sizes[1] > w + 300:
+                sizes[1] -= w
+            self.splitter.setSizes(sizes)
+        self.ribbon.set_ai_checked(True)
+
+    def _collapse_ai_panel(self):
+        sizes = self.splitter.sizes()
+        if len(sizes) >= 3 and sizes[2] > 50:
+            self.ai_panel_last_width = sizes[2]
+        self.ai_panel.hide()
+        self.ribbon.set_ai_checked(False)
+
+    def _toggle_ai_panel(self):
+        if self.ai_panel.isVisible():
+            self._collapse_ai_panel()
+        else:
+            self._show_ai_panel()
+
+    def _print_document(self):
+        if not HAS_PRINT_SUPPORT:
+            QMessageBox.warning(self, "Printing", "Print support is not available on this platform.")
+            return
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        dialog = QPrintDialog(printer, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.editor.text_edit.print(printer)
+            self.status_bar.showMessage("Document sent to printer.", 2500)
+
+    def _export_pdf(self):
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "Export Note to PDF",
+            f"{self.editor.get_title()}.pdf",
+            "PDF Files (*.pdf)"
+        )
+        if file_path:
+            success = Exporter.export_pdf(
+                self.editor.get_document(),
+                file_path,
+                page_size_name=self.editor.current_page_size,
+                margins_mm=self.editor.current_margins_mm
+            )
+            if success:
+                QMessageBox.information(self, "Export Complete", f"Note exported to PDF:\n{file_path}")
+            else:
+                QMessageBox.critical(self, "Export Failed", "Failed to export document to PDF.")
+
+    def _export_html(self):
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "Export Note to HTML",
+            f"{self.editor.get_title()}.html",
+            "HTML Files (*.html)"
+        )
+        if file_path:
+            success = Exporter.export_html(self.editor.get_document(), file_path)
+            if success:
+                QMessageBox.information(self, "Export Complete", f"Note exported to HTML:\n{file_path}")
+
+    def _export_txt(self):
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "Export Note to Text",
+            f"{self.editor.get_title()}.txt",
+            "Text Files (*.txt)"
+        )
+        if file_path:
+            success = Exporter.export_plain_text(self.editor.get_document(), file_path)
+            if success:
+                QMessageBox.information(self, "Export Complete", f"Note exported to Text:\n{file_path}")
+
+    def _show_about_dialog(self):
+        QMessageBox.about(
+            self,
+            "About Skynotes by Neuraon",
+            "<h3>Skynotes by Neuraon</h3>"
+            "<p><b>Version 1.0.0</b></p>"
+            "<p>100% Offline Desktop Word Processor & Note-Taking Workspace "
+            "with local GGUF AI model inference.</p>"
+            "<p>Built with Python & PyQt6.</p>"
+            '<p>GitHub: <a href="https://github.com/neuraon" style="color: #4f46e5;">github.com/neuraon</a></p>'
+        )
+
+    def closeEvent(self, event):
+        # Ensure latest edits are persisted before exit
+        if self.current_note_id:
+            self._save_current_note_now()
+        event.accept()

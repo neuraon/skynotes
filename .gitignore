@@ -1,0 +1,19 @@
+# Python environments and bytecode
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local data and downloaded AI models
+*.db
+*.sqlite
+*.sqlite3
+*.gguf
+/data/
+/models/
+
+# Local settings, secrets, logs, and generated output
+.env
+.env.*
+*.log
+/output/

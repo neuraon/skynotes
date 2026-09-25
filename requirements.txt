@@ -1,0 +1,29 @@
+# =====================================================================
+# Skynotes by Neuraon - Complete Dependencies
+# =====================================================================
+
+# 1. Core Desktop Framework (Word-like Rich Text & UI)
+PyQt6>=6.5.0
+
+# 2. 100% Offline Voice Input & Speech-to-Text Commands
+# Pure Python & pre-compiled wheels (compatible with Windows & Python 3.14)
+SpeechRecognition>=3.10.0
+sounddevice>=0.4.6
+numpy>=1.20.0
+
+# 3. Optional: Offline Voice Feedback (Windows SAPI5)
+pyttsx3>=2.90
+
+# 4. In-App Research Browser, Reader Mode & 1-Click WordPress Publishing
+requests>=2.31.0
+beautifulsoup4>=4.12.0
+
+# 5. Fast 1-Billion Word Predictive Engine & Autocomplete (Sub-millisecond latency)
+symspellpy>=6.7.7
+
+# 6. 100% Offline Local GGUF AI Engine
+# Note: For Python 3.10 - 3.13, pre-built wheels can be installed:
+#   pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+#   (or with CUDA GPU: https://abetlen.github.io/llama-cpp-python/whl/cu121)
+# For Python 3.14+, standalone pre-built llama-server.exe or Ollama is recommended.
+# llama-cpp-python>=0.2.75
