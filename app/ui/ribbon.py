@@ -2,14 +2,14 @@ import html
 import re
 from datetime import datetime
 from PyQt6.QtWidgets import (
-    QToolBar, QToolButton, QComboBox, QFontComboBox, QColorDialog,
-    QInputDialog, QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QLabel, QFrame, QMenu,
+    QToolBar, QToolButton, QComboBox, QFontComboBox,
+    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QFrame, QMenu,
     QStylePainter, QStyleOptionComboBox, QStyle
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QSize, QEvent, QObject
+from PyQt6.QtCore import Qt, pyqtSignal, QSize, QObject
 from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextCursor, QTextListFormat, QPainter,
-    QTextTableFormat, QTextBlockFormat, QColor, QIcon, QAction
+    QTextBlockFormat, QColor, QIcon, QAction
 )
 from app.ui.link_dialog import InsertHyperlinkDialog
 from app.ui.borders import CustomMarginsDialog, BorderHelper
@@ -173,17 +173,19 @@ class ListSquareWidget(SegmentedGroupWidget):
         super().__init__([bullet_btn, numbered_btn, checklist_btn, alpha_btn], parent)
 
 
-
 class RibbonBar(QToolBar):
     """Word-style rich text formatting ribbon and layout toolbar with 100-color palette."""
 
     page_size_changed = pyqtSignal(str)              # "A4" or "A5"
+    pages_requested = pyqtSignal()
     margins_changed = pyqtSignal(int, int, int, int) # top, bottom, left, right in mm
     insert_link_requested = pyqtSignal()
     border_applied = pyqtSignal(str, str, int, str)
     toggle_sidebar_clicked = pyqtSignal()
     toggle_ai_clicked = pyqtSignal()
     zoom_changed = pyqtSignal(int)
+    fit_width_requested = pyqtSignal()
+    fit_page_requested = pyqtSignal()
 
     def __init__(self, editor, parent=None):
         super().__init__("Formatting Ribbon", parent)
@@ -217,6 +219,8 @@ class RibbonBar(QToolBar):
         self.btn_undo.setText("")
         self.btn_undo.setToolTip("Undo (Ctrl+Z)")
         self.btn_undo.clicked.connect(self.editor.undo)
+        self.btn_undo.setEnabled(False)
+        self.editor.undoAvailable.connect(self.btn_undo.setEnabled)
         self.addWidget(self.btn_undo)
 
         self.btn_redo = QToolButton()
@@ -226,6 +230,8 @@ class RibbonBar(QToolBar):
         self.btn_redo.setText("")
         self.btn_redo.setToolTip("Redo (Ctrl+Y)")
         self.btn_redo.clicked.connect(self.editor.redo)
+        self.btn_redo.setEnabled(False)
+        self.editor.redoAvailable.connect(self.btn_redo.setEnabled)
         self.addWidget(self.btn_redo)
 
         self.addSeparator()
@@ -512,25 +518,6 @@ class RibbonBar(QToolBar):
         )
         self.addWidget(self.list_square_widget)
 
-        # Expanded Table Menu
-        self.btn_insert_table = QToolButton()
-        self.btn_insert_table.setText("Table ▾")
-        self.btn_insert_table.setFixedHeight(30)
-        self.btn_insert_table.setToolTip("Table Tools (Insert & Manage)")
-        self.btn_insert_table.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        tbl_menu = QMenu(self)
-        tbl_menu.addAction("Insert New Table...", self._prompt_insert_table)
-        tbl_menu.addSeparator()
-        tbl_menu.addAction("Insert Row Above", lambda: self._table_op("insert_row_above"))
-        tbl_menu.addAction("Insert Row Below", lambda: self._table_op("insert_row_below"))
-        tbl_menu.addAction("Insert Column Left", lambda: self._table_op("insert_col_left"))
-        tbl_menu.addAction("Insert Column Right", lambda: self._table_op("insert_col_right"))
-        tbl_menu.addSeparator()
-        tbl_menu.addAction("Delete Current Row", lambda: self._table_op("delete_row"))
-        tbl_menu.addAction("Delete Current Column", lambda: self._table_op("delete_col"))
-        tbl_menu.addAction("Delete Table", lambda: self._table_op("delete_table"))
-        self.btn_insert_table.setMenu(tbl_menu)
-        self.addWidget(self.btn_insert_table)
 
         self.btn_link = QToolButton()
         self.btn_link.setObjectName("btnLink")
@@ -540,14 +527,14 @@ class RibbonBar(QToolBar):
         self.btn_link.clicked.connect(self._prompt_insert_link)
         self.addWidget(self.btn_link)
 
-        # 9. Inserts: Divider, Quote, Code, Symbols, Date: Perfect 30x30 Squares
-        self.btn_hr = QToolButton()
-        self.btn_hr.setObjectName("btnHr")
-        self.btn_hr.setProperty("class", "squareToolBtn")
-        self.btn_hr.setFixedSize(30, 30)
-        self.btn_hr.setToolTip("Insert Horizontal Divider Line")
-        self.btn_hr.clicked.connect(self._insert_horizontal_rule)
-        self.addWidget(self.btn_hr)
+        # 9. Inserts: Quote, Code, Symbols, Date: Perfect 30x30 Squares
+
+
+
+
+
+
+
 
         self.btn_quote = QToolButton()
         self.btn_quote.setObjectName("btnQuote")
@@ -627,6 +614,14 @@ class RibbonBar(QToolBar):
         self.page_size_combo.currentTextChanged.connect(self._on_page_size_changed)
         self.addWidget(self.page_size_combo)
 
+        self.btn_pages = QToolButton()
+        self.btn_pages.setText("Pages")
+        self.btn_pages.setToolTip("Show pages in this document")
+        self.btn_pages.setFixedHeight(30)
+        self.btn_pages.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_pages.clicked.connect(self.pages_requested.emit)
+        self.addWidget(self.btn_pages)
+
         self.margins_combo = ElidedComboBox()
         self.margins_combo.addItem("Margins: Normal")
         self.margins_combo.addItem("Narrow (12.7 mm)")
@@ -651,12 +646,14 @@ class RibbonBar(QToolBar):
         self.zoom_combo.addItem("150%")
         self.zoom_combo.addItem("175%")
         self.zoom_combo.addItem("200%")
+        self.zoom_combo.addItem("Fit to Width")
+        self.zoom_combo.addItem("Fit to Page")
         self.zoom_combo.setFixedHeight(30)
         if self.zoom_combo.view():
             self.zoom_combo.view().setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.zoom_combo.setToolTip("Document Zoom Level")
         self.zoom_combo.activated.connect(self._on_zoom_selected)
-        self.zoom_combo.setFixedWidth(72)
+        self.zoom_combo.setFixedWidth(88)
         self.addWidget(self.zoom_combo)
 
         self.addSeparator()
@@ -666,7 +663,7 @@ class RibbonBar(QToolBar):
         self.btn_toggle_ai.setText(" AI Assistant")
         self.btn_toggle_ai.setFixedHeight(30)
         self.btn_toggle_ai.setCheckable(True)
-        self.btn_toggle_ai.setChecked(False)
+        self.btn_toggle_ai.setChecked(True)
         self.btn_toggle_ai.setToolTip("Toggle AI Assistant Panel (Ctrl+Shift+A)")
         self.btn_toggle_ai.clicked.connect(self.toggle_ai_clicked.emit)
         self.addWidget(self.btn_toggle_ai)
@@ -685,13 +682,20 @@ class RibbonBar(QToolBar):
         self.btn_toggle_sidebar.setIconSize(QSize(16, 16))
         self.btn_toggle_sidebar.setText(" Notes")
 
-        self.btn_undo.setIcon(get_fa_icon("undo", theme, 16))
-        self.btn_undo.setIconSize(QSize(16, 16))
+        if hasattr(self, "btn_pages"):
+            self.btn_pages.setIcon(get_fa_icon("file", theme, 14))
+            self.btn_pages.setIconSize(QSize(14, 14))
+            self.btn_pages.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            self.btn_pages.setText(" Pages")
+
+        self.btn_undo.setIcon(get_fa_icon("undo", theme, 18))
+        self.btn_undo.setIconSize(QSize(18, 18))
         self.btn_undo.setText("")
 
-        self.btn_redo.setIcon(get_fa_icon("redo", theme, 16))
-        self.btn_redo.setIconSize(QSize(16, 16))
+        self.btn_redo.setIcon(get_fa_icon("redo", theme, 18))
+        self.btn_redo.setIconSize(QSize(18, 18))
         self.btn_redo.setText("")
+
 
         # Connected Segmented Format Cluster (B, I, U, S)
         format_controls = (
@@ -788,19 +792,15 @@ class RibbonBar(QToolBar):
         self.btn_alpha_list.setIconSize(QSize(16, 16))
         self.btn_alpha_list.setText("")
 
-        # Table & Link
-        self.btn_insert_table.setIcon(get_fa_icon("table", theme, 16))
-        self.btn_insert_table.setIconSize(QSize(16, 16))
-        self.btn_insert_table.setText(" Table ▾")
-
+        # Link
         self.btn_link.setIcon(get_fa_icon("link", theme, 16))
         self.btn_link.setIconSize(QSize(16, 16))
         self.btn_link.setText("")
 
-        # Inserts (Divider, Quote, Code, Date, Borders): 30x30 squares
-        self.btn_hr.setIcon(get_fa_icon("minus", theme, 16))
-        self.btn_hr.setIconSize(QSize(16, 16))
-        self.btn_hr.setText("")
+        # Inserts (Quote, Code, Date, Borders): 30x30 squares
+
+
+
 
         self.btn_quote.setIcon(get_fa_icon("quote_left", theme, 16))
         self.btn_quote.setIconSize(QSize(16, 16))
@@ -828,6 +828,10 @@ class RibbonBar(QToolBar):
         self.btn_toggle_ai.setIcon(get_fa_icon("sparkles", theme, 16))
         self.btn_toggle_ai.setIconSize(QSize(16, 16))
         self.btn_toggle_ai.setText(" AI Assistant")
+        if hasattr(self, "btn_pages"):
+            self.btn_pages.setIcon(get_fa_icon("file", theme, 14))
+            self.btn_pages.setIconSize(QSize(14, 14))
+            self.btn_pages.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
 
         # Keep icon-only square controls centered consistently; script controls
         # intentionally use centered text glyphs instead of pictorial icons.
@@ -860,7 +864,14 @@ class RibbonBar(QToolBar):
         self.btn_toggle_ai.blockSignals(False)
 
     def _on_zoom_selected(self, index: int):
-        text = self.zoom_combo.currentText().replace("%", "").strip()
+        raw_text = self.zoom_combo.currentText().strip()
+        if raw_text == "Fit to Width":
+            self.fit_width_requested.emit()
+            return
+        elif raw_text == "Fit to Page":
+            self.fit_page_requested.emit()
+            return
+        text = raw_text.replace("%", "").strip()
         try:
             val = int(text)
             self.zoom_changed.emit(val)
@@ -1158,8 +1169,8 @@ class RibbonBar(QToolBar):
         self._update_list_states()
 
     def _insert_horizontal_rule(self):
-        cursor = self.editor.textCursor()
-        cursor.insertHtml('<hr style="border: 0; height: 1px; background: #cbd5e1; margin: 12px 0;"/>')
+        pass
+
 
     def _insert_blockquote(self):
         cursor = self.editor.textCursor()
@@ -1192,48 +1203,6 @@ class RibbonBar(QToolBar):
         cursor = self.editor.textCursor()
         cursor.insertText(text)
 
-    def _prompt_insert_table(self):
-        rows, ok1 = QInputDialog.getInt(self, "Insert Table", "Rows:", 3, 1, 50, 1)
-        if not ok1:
-            return
-        cols, ok2 = QInputDialog.getInt(self, "Insert Table", "Columns:", 3, 1, 20, 1)
-        if not ok2:
-            return
-
-        cursor = self.editor.textCursor()
-        table_fmt = QTextTableFormat()
-        table_fmt.setBorder(1)
-        table_fmt.setCellPadding(6)
-        table_fmt.setCellSpacing(0)
-        table_fmt.setBorderBrush(QColor("#cbd5e1"))
-        cursor.insertTable(rows, cols, table_fmt)
-
-    def _table_op(self, op: str):
-        cursor = self.editor.textCursor()
-        table = cursor.currentTable()
-        if not table:
-            return
-        cell = cursor.currentTableCell()
-        if not cell.isValid():
-            return
-        row = cell.row()
-        col = cell.column()
-        if op == "insert_row_above":
-            table.insertRows(row, 1)
-        elif op == "insert_row_below":
-            table.insertRows(row + 1, 1)
-        elif op == "insert_col_left":
-            table.insertColumns(col, 1)
-        elif op == "insert_col_right":
-            table.insertColumns(col + 1, 1)
-        elif op == "delete_row":
-            table.removeRows(row, 1)
-        elif op == "delete_col":
-            table.removeColumns(col, 1)
-        elif op == "delete_table":
-            cursor.setPosition(table.firstPosition() - 1)
-            cursor.setPosition(table.lastPosition() + 1, QTextCursor.MoveMode.KeepAnchor)
-            cursor.removeSelectedText()
 
     def _prompt_insert_link(self):
         cursor = self.editor.textCursor()

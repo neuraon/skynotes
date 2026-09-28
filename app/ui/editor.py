@@ -2,20 +2,21 @@ import html
 import re
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit,
-    QScrollArea, QLabel, QFrame, QPushButton, QToolButton, QMenu,
-    QSlider, QGraphicsDropShadowEffect, QApplication
+    QLabel, QFrame, QPushButton, QToolButton, QMenu, QSlider
 )
-from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QPoint, QUrl, QSize
+from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QUrl, QSize, QPoint, QRectF
 from PyQt6.QtGui import (
     QTextOption, QTextDocument, QKeyEvent, QMouseEvent, QWheelEvent,
-    QTextCharFormat, QFont, QCursor, QColor, QDesktopServices, QResizeEvent
+    QTextCharFormat, QTextCursor, QTextBlockFormat, QTextFormat,
+    QFont, QColor, QDesktopServices, QPainter, QPen, QResizeEvent
 )
 from app.config import config
-from app.ui.canvas import DottedCanvasWidget
+from app.ui.canvas import DocumentCanvasView
 from app.ui.link_dialog import FloatingLinkPreview, InsertHyperlinkDialog
 from app.ui.color_palette import ColorPaletteMenu
 from app.ui.icons import get_fa_icon, create_color_bar_icon
 from app.ui.style import get_tokens
+from app.ui.pages_panel import PagesPanel
 
 
 def format_ai_text_to_html(raw: str) -> str:
@@ -26,6 +27,41 @@ def format_ai_text_to_html(raw: str) -> str:
     s = re.sub(r'(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)', r'<i>\1</i>', s)
     s = s.replace('\n', '<br/>')
     return s
+
+
+def clean_html_backgrounds(raw_html: str, theme: str = "dark") -> str:
+    """Strips hardcoded white / light background colors and default dark body colors from rich HTML so it respects the active theme."""
+    if not raw_html:
+        return ""
+    # Strip background-color: #fff, #ffffff, white, rgb(255, 255, 255), rgba(255, 255, 255, ...)
+    cleaned = re.sub(
+        r'background-color:\s*(?:#ffffff|#fff|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\)|rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*[^)]+\));?',
+        '',
+        raw_html,
+        flags=re.IGNORECASE
+    )
+    # Strip background: #fff, #ffffff, white, etc.
+    cleaned = re.sub(
+        r'(?<![a-zA-Z0-9_-])background:\s*(?:#ffffff|#fff|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\)|rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*[^)]+\));?',
+        '',
+        cleaned,
+        flags=re.IGNORECASE
+    )
+    # Strip bgcolor="#ffffff", bgcolor="white", bgcolor='#fff'
+    cleaned = re.sub(
+        r'bgcolor=["\']?(?:#ffffff|#fff|white)["\']?',
+        '',
+        cleaned,
+        flags=re.IGNORECASE
+    )
+    # On white paper, text must be dark (#1e293b). Strip any white or light text colors:
+    cleaned = re.sub(
+        r'color:\s*(?:#ffffff|#fff|white|#cdd6f4|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\));?',
+        '',
+        cleaned,
+        flags=re.IGNORECASE
+    )
+    return cleaned
 
 
 class FloatingSelectionBubble(QFrame):
@@ -125,14 +161,6 @@ class FloatingSelectionBubble(QFrame):
         self.btn_link.setToolTip("Add Link (Ctrl+L)")
         self.btn_link.clicked.connect(self.link_clicked.emit)
         layout.addWidget(self.btn_link)
-
-        # Authentic floating elevation shadow
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(14)
-        shadow.setXOffset(0)
-        shadow.setYOffset(3)
-        shadow.setColor(QColor(0, 0, 0, 50))
-        self.setGraphicsEffect(shadow)
 
         self.current_text_color = QColor("#1e293b")
         self.current_highlight_color = QColor(0, 0, 0, 0)
@@ -298,8 +326,11 @@ class RichTextEditWithAI(QTextEdit):
         self.link_preview.hide()
 
     def mousePressEvent(self, event: QMouseEvent):
-        # Open link on Ctrl + Click (safe schemes only)
-        if event.button() == Qt.MouseButton.LeftButton and event.modifiers() == Qt.KeyboardModifier.ControlModifier:
+        if event.button() == Qt.MouseButton.MiddleButton:
+            event.ignore()
+            return
+        # Open links on Ctrl/Cmd + click (safe schemes only).
+        if event.button() == Qt.MouseButton.LeftButton and event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier):
             anchor = self.anchorAt(event.pos())
             if anchor:
                 url = QUrl(anchor)
@@ -391,6 +422,7 @@ class RichTextEditWithAI(QTextEdit):
     def _clear_formatting_selection(self):
         cursor = self.textCursor()
         if cursor.hasSelection():
+            tokens = get_tokens(getattr(self, "_current_theme", "dark"))
             default_fmt = QTextCharFormat()
             default_fmt.setFontFamilies(["Segoe UI"])
             default_fmt.setFontPointSize(11.0)
@@ -421,45 +453,12 @@ class RichTextEditWithAI(QTextEdit):
             cursor.insertHtml(markup)
 
     def wheelEvent(self, event: QWheelEvent):
-        # Ctrl + Mouse Wheel for smooth page zoom
-        if event.modifiers() == Qt.KeyboardModifier.ControlModifier:
-            delta = event.angleDelta().y()
-            if delta > 0:
-                self.zoom_in_requested.emit()
-            elif delta < 0:
-                self.zoom_out_requested.emit()
-            event.accept()
-            return
-
-        # Normal mouse wheel: Scroll the paper desk smoothly
-        delta = event.angleDelta().y()
-        if delta != 0:
-            # If text_edit itself has an active inner scrollbar that can scroll, use it
-            v_bar = self.verticalScrollBar()
-            if v_bar and v_bar.maximum() > 0:
-                val = v_bar.value()
-                max_val = v_bar.maximum()
-                if (delta > 0 and val > 0) or (delta < 0 and val < max_val):
-                    super().wheelEvent(event)
-                    return
-
-            # Otherwise, scroll the outer paper desk
-            parent = self.parent()
-            while parent is not None:
-                if isinstance(parent, QScrollArea):
-                    desk_vbar = parent.verticalScrollBar()
-                    if desk_vbar and desk_vbar.maximum() > 0:
-                        step = int((delta / 120.0) * 60)
-                        desk_vbar.setValue(desk_vbar.value() - step)
-                        event.accept()
-                        return
-                parent = parent.parent()
-
-        super().wheelEvent(event)
+        # Forward mouse wheel events to the parent canvas view for desk zooming and scrolling
+        event.ignore()
 
     def keyPressEvent(self, event: QKeyEvent):
         # Keyboard zoom shortcuts: Ctrl++, Ctrl+=, Ctrl+-, Ctrl+0
-        if event.modifiers() == Qt.KeyboardModifier.ControlModifier:
+        if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier):
             if event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
                 self.zoom_in_requested.emit()
                 event.accept()
@@ -484,11 +483,11 @@ class RichTextEditWithAI(QTextEdit):
                 event.accept()
                 return
         super().keyPressEvent(event)
+        if hasattr(self, "editor") and self.editor and hasattr(self.editor, "ensure_cursor_visible"):
+            self.editor.ensure_cursor_visible()
 
     def contextMenuEvent(self, event):
         menu = self.createStandardContextMenu()
-        menu.addSeparator()
-
         cursor = self.textCursor()
         selected = cursor.selectedText().strip()
 
@@ -531,28 +530,178 @@ class RichTextEditWithAI(QTextEdit):
         menu.addMenu(ai_menu)
         menu.exec(event.globalPos())
 
+    def apply_theme(self, theme: str):
+        self._current_theme = theme
+        tokens = get_tokens(theme)
+        self.current_text_color = QColor("#1e293b")
+        if hasattr(self, "bubble") and self.bubble:
+            self.bubble.set_theme(theme)
+        if hasattr(self, "link_preview") and self.link_preview:
+            self.link_preview.set_theme(theme)
 
-class DocumentScrollArea(QScrollArea):
-    """Word-like document desk canvas supporting Ctrl+Wheel zooming anywhere."""
+        doc = self.document()
+        if doc:
+            doc.setDefaultStyleSheet(f"""
+                body, p, div, span, li {{
+                    color: #1e293b;
+                    background-color: transparent;
+                }}
+                a {{
+                    color: #4f46e5;
+                    text-decoration: underline;
+                }}
+            """)
 
-    zoom_in_requested = pyqtSignal()
-    zoom_out_requested = pyqtSignal()
-    resized = pyqtSignal()
+        self.setStyleSheet(f"""
+            QTextEdit#documentEditor {{
+                background-color: transparent;
+                background: transparent;
+                color: #1e293b;
+                border: none;
+                border-radius: 0px;
+                selection-background-color: #c7d2fe;
+                selection-color: #1e1b4b;
+                font-family: 'Segoe UI', sans-serif;
+                font-size: 11pt;
+            }}
+            QScrollBar:vertical, QScrollBar:horizontal {{
+                background: transparent;
+                background-color: transparent;
+                width: 0px;
+                height: 0px;
+                border: none;
+            }}
+        """)
+        self.viewport().setStyleSheet("background: transparent; background-color: transparent;")
 
-    def resizeEvent(self, event: QResizeEvent):
-        super().resizeEvent(event)
-        self.resized.emit()
+        cursor = self.textCursor()
+        fmt = cursor.charFormat()
+        fmt.setForeground(QColor("#1e293b"))
+        self.setCurrentCharFormat(fmt)
 
-    def wheelEvent(self, event: QWheelEvent):
-        if event.modifiers() == Qt.KeyboardModifier.ControlModifier:
-            delta = event.angleDelta().y()
-            if delta > 0:
-                self.zoom_in_requested.emit()
-            elif delta < 0:
-                self.zoom_out_requested.emit()
-            event.accept()
-            return
-        super().wheelEvent(event)
+
+class Page:
+    """Represents a single page in the document.
+
+    Page numbers are NEVER hardcoded; they are always derived dynamically from
+    the page's index in the document's page list at render/display time.
+    """
+
+    def __init__(self, editor, start_pos: int = 0, end_pos: int = 0, is_auto: bool = False):
+        self.editor = editor
+        self.start_pos = start_pos
+        self.end_pos = end_pos
+        self.is_auto = is_auto
+
+    @property
+    def number(self) -> int:
+        """Derived live from list index at render/display time."""
+        if self.editor and hasattr(self.editor, "pages") and self in self.editor.pages:
+            return self.editor.pages.index(self) + 1
+        return 1
+
+    def is_empty(self) -> bool:
+        """Return True if this page has no non-whitespace text."""
+        if not self.editor or not hasattr(self.editor, "text_edit"):
+            return True
+        doc = self.editor.text_edit.document()
+        if not doc:
+            return True
+        doc_len = doc.characterCount()
+        s = max(0, min(self.start_pos, doc_len - 1))
+        e = max(s, min(self.end_pos, doc_len - 1))
+        if s >= e:
+            return True
+        cursor = QTextCursor(doc)
+        cursor.setPosition(s)
+        cursor.setPosition(e, QTextCursor.MoveMode.KeepAnchor)
+        raw_text = cursor.selectedText()
+        clean = raw_text.replace("\u2029", "").replace("\n", "").strip()
+        return len(clean) == 0
+
+    def get_content_height(self) -> float:
+        """Calculate vertical height in pixels of content belonging to this page."""
+        if not self.editor or not hasattr(self.editor, "text_edit"):
+            return 0.0
+        doc = self.editor.text_edit.document()
+        if not doc:
+            return 0.0
+        layout = doc.documentLayout()
+        doc_len = doc.characterCount()
+        start_block = doc.findBlock(max(0, min(self.start_pos, doc_len - 1)))
+        end_block = doc.findBlock(max(0, min(self.end_pos, doc_len - 1)))
+        if not start_block.isValid():
+            return 0.0
+        top = layout.blockBoundingRect(start_block).top()
+        if start_block.blockFormat().topMargin() > 0:
+            top += start_block.blockFormat().topMargin()
+        bottom = layout.blockBoundingRect(end_block).bottom() if end_block.isValid() else top
+        return max(0.0, bottom - top)
+
+    def __repr__(self):
+        return f"<Page {self.number} pos={self.start_pos}..{self.end_pos} empty={self.is_empty()}>"
+
+
+class MultiPageCardWidget(QFrame):
+    """Paints Word-like physical paper pages with drop shadows, borders, and desk gaps."""
+
+    def __init__(self, editor, parent=None):
+        super().__init__(parent)
+        self.editor = editor
+        self.setObjectName("pageCard")
+        self.desk_gap = 24
+        self._current_theme = "dark"
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setStyleSheet("background: transparent; border: none;")
+
+    def set_theme(self, theme: str):
+        self._current_theme = theme
+        self.setStyleSheet("background: transparent; border: none;")
+        self.update()
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        pages = getattr(self.editor, "pages", [])
+        num_pages = max(1, len(pages))
+        base_page_w = 559 if self.editor.current_page_size == "A5" else 794
+        base_page_h = 794 if self.editor.current_page_size == "A5" else 1123
+        scaled_page_h = base_page_h
+        scaled_w = base_page_w
+
+        tokens = get_tokens(self._current_theme)
+        paper_bg = QColor("#ffffff") # Always pure white paper sheet
+        paper_border = QColor("#cbd5e1") if self._current_theme == "light" else QColor("#3f4654")
+        shadow_color = QColor(0, 0, 0, 95) if self._current_theme == "dark" else QColor(15, 23, 42, 35)
+
+        for i in range(num_pages):
+            page_y = i * (scaled_page_h + self.desk_gap)
+            page_rect = QRectF(0, page_y, scaled_w, scaled_page_h)
+
+            # 1. Subtle drop shadow under each page card
+            shadow_rect = page_rect.adjusted(2, 4, -2, 6)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(shadow_color)
+            painter.drawRoundedRect(shadow_rect, 8, 8)
+
+            # 2. Pure white paper sheet
+            painter.setBrush(paper_bg)
+            painter.setPen(QPen(paper_border, 1))
+            painter.drawRoundedRect(page_rect, 6, 6)
+
+            # 3. Subtle page number footer watermark on bottom right of paper
+            painter.setPen(QColor("#94a3b8"))
+            font = QFont("Segoe UI", 9)
+            painter.setFont(font)
+            footer_text = f"Page {i + 1}"
+            footer_rect = QRectF(page_rect.left(), page_rect.bottom() - 28, page_rect.width() - 28, 20)
+            painter.drawText(footer_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, footer_text)
+
+        painter.end()
 
 
 class DocumentEditor(QWidget):
@@ -568,8 +717,14 @@ class DocumentEditor(QWidget):
         self.current_page_size = "A4"
         self.current_margins_mm = (25, 25, 25, 25) # Top, Bottom, Left, Right in mm
         self.current_zoom = 100
-        self.current_zoom_step = 0
         self._suspend_modified = False
+        self._is_paginating = False
+        self.pages: list[Page] = []
+        self.pages_panel = None
+        self._overflow_timer = QTimer(self)
+        self._overflow_timer.setSingleShot(True)
+        self._overflow_timer.setInterval(50)
+        self._overflow_timer.timeout.connect(self._do_check_auto_overflow)
         self._init_ui()
 
     def _init_ui(self):
@@ -578,114 +733,45 @@ class DocumentEditor(QWidget):
         main_layout.setSpacing(0)
 
         # Scroll area acting as the desk (with Ctrl+Wheel zoom)
-        self.scroll_area = DocumentScrollArea()
-        self.scroll_area.setObjectName("documentScrollArea")
-        self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.scroll_area.zoom_in_requested.connect(self.zoom_in)
-        self.scroll_area.zoom_out_requested.connect(self.zoom_out)
-        self.scroll_area.resized.connect(self._on_viewport_resized)
+        # Document Canvas View (Word-like canvas viewport supporting true display/viewport zoom transforms)
+        self.canvas_view = DocumentCanvasView(editor=self)
+        self.canvas_view.zoom_in_requested.connect(self.zoom_in)
+        self.canvas_view.zoom_out_requested.connect(self.zoom_out)
+        self.canvas_view.zoom_changed.connect(self._on_canvas_zoom_changed)
+        self.canvas_view.resized.connect(self._on_viewport_resized)
+        self.scroll_area = self.canvas_view
+        self.page_container = self.canvas_view
 
-        # Dotted Canvas Desk Background
-        self.page_container = DottedCanvasWidget()
-        self.page_container.setObjectName("pageContainer")
-        container_layout = QVBoxLayout(self.page_container)
-        container_layout.setContentsMargins(0, 20, 0, 60)
-        container_layout.setSpacing(0)
-
-        # Centered horizontal row with balanced stretches on both sides
-        # Guarantees the paper zooms symmetrically from both sides
-        self.page_row = QHBoxLayout()
-        self.page_row.setContentsMargins(40, 0, 40, 0)
-        self.page_row.setSpacing(0)
-
-        # The Pure White Paper Card (A4 / A5)
-        self.page_card = QFrame()
+        # Document Paper Card (A4 / A5)
+        self.page_card = MultiPageCardWidget(self)
         self.page_card.setObjectName("pageCard")
-        self.page_card.setStyleSheet("""
-            QFrame#pageCard {
-                background-color: #ffffff;
-                border: 1px solid #e2e8f0;
-                border-radius: 10px;
-            }
-        """)
-
-        shadow = QGraphicsDropShadowEffect(self.page_card)
-        shadow.setBlurRadius(28)
-        shadow.setXOffset(0)
-        shadow.setYOffset(8)
-        shadow.setColor(QColor(15, 23, 42, 50))
-        self.page_card.setGraphicsEffect(shadow)
+        self.page_card.setStyleSheet("background: transparent; border: none;")
 
         self.card_layout = QVBoxLayout(self.page_card)
         self.card_layout.setContentsMargins(36, 36, 36, 36) # Normal margins (25mm at 100% default)
-        self.card_layout.setSpacing(14)
+        self.card_layout.setSpacing(0)
 
-        # Title Input on White Paper
+        # Document title state (hidden from paper canvas - document title shown in title bar and sidebar)
         self.title_input = QLineEdit()
-        self.title_input.setPlaceholderText("Untitled document")
-        self.title_input.setStyleSheet("""
-            QLineEdit {
-                font-size: 22px;
-                font-weight: 700;
-                color: #0f172a;
-                background-color: transparent;
-                border: none;
-                border-bottom: 1px solid #e2e8f0;
-                border-radius: 0px;
-                padding: 4px 2px 10px 2px;
-            }
-            QLineEdit:focus {
-                border-bottom: 2px solid #6366f1;
-            }
-        """)
+        self.title_input.setVisible(False)
         self.title_input.textChanged.connect(self._on_content_changed)
         self.card_layout.addWidget(self.title_input)
 
-        # Rich Text Edit on White Paper
+        # Rich Text Edit on Paper
         self.text_edit = RichTextEditWithAI()
+        self.text_edit.editor = self
         self.text_edit.setObjectName("documentEditor")
         self.text_edit.setAcceptRichText(True)
         self.text_edit.setWordWrapMode(QTextOption.WrapMode.WordWrap)
+        self.text_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.text_edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.text_edit.setFrameShape(QFrame.Shape.NoFrame)
-        self.text_edit.setStyleSheet("""
-            QTextEdit#documentEditor {
-                background-color: #ffffff;
-                color: #1e293b;
-                border: none;
-                border-radius: 0px;
-                selection-background-color: #c7d2fe;
-                selection-color: #1e1b4b;
-                font-family: 'Segoe UI', sans-serif;
-                font-size: 11pt;
-            }
-            QScrollBar:vertical {
-                background-color: #ffffff;
-                width: 8px;
-                margin: 0px;
-                border: none;
-            }
-            QScrollBar::handle:vertical {
-                background-color: #cbd5e1;
-                min-height: 24px;
-                border-radius: 4px;
-                margin: 1px;
-                border: none;
-            }
-            QScrollBar::handle:vertical:hover {
-                background-color: #94a3b8;
-            }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background-color: #ffffff;
-                border: none;
-            }
-        """)
+        self.text_edit.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.text_edit.viewport().setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.text_edit.apply_theme(config.get("theme", "dark"))
         self.text_edit.textChanged.connect(self._on_content_changed)
-        self.text_edit.textChanged.connect(self._adjust_editor_height)
         self.text_edit.currentCharFormatChanged.connect(lambda _fmt: self._update_cursor_context())
-        self.text_edit.cursorPositionChanged.connect(self._update_cursor_context)
+        self.text_edit.cursorPositionChanged.connect(self._on_cursor_position_changed)
         self.text_edit.ai_requested.connect(self.ai_requested.emit)
         self.text_edit.ai_preset_requested.connect(self.ai_preset_requested.emit)
         self.text_edit.zoom_in_requested.connect(self.zoom_in)
@@ -694,13 +780,14 @@ class DocumentEditor(QWidget):
         self.card_layout.addWidget(self.text_edit)
 
         # Add balanced horizontal stretches around the paper card
-        self.page_row.addStretch(1)
-        self.page_row.addWidget(self.page_card)
-        self.page_row.addStretch(1)
+        self.canvas_view.set_page_widget(self.page_card)
+        main_layout.addWidget(self.canvas_view)
 
-        container_layout.addLayout(self.page_row)
-        self.scroll_area.setWidget(self.page_container)
-        main_layout.addWidget(self.scroll_area)
+
+
+
+
+
 
         # Bottom Info Bar (Word count, Page info, Save status, Zoom controls)
         self.info_bar = QWidget()
@@ -762,15 +849,34 @@ class DocumentEditor(QWidget):
 
         # Initialize paper layout and symmetrical zoom geometry
         self._apply_zoom_layout()
+        self._refresh_pages_model()
         self.set_theme(config.get("theme", "dark"))
 
+    def set_show_dots(self, show: bool):
+        if hasattr(self, "canvas_view") and self.canvas_view:
+            self.canvas_view.set_show_dots(show)
+
     def set_theme(self, theme: str):
-        """Propagates theme changes to canvas, bubble, and info bar using design tokens."""
+        """Propagates theme changes to canvas, card, editor, bubble, and info bar using design tokens."""
         self._current_theme = theme
-        if hasattr(self, "page_container"):
-            self.page_container.set_theme(theme)
-        if hasattr(self.text_edit, "bubble"):
-            self.text_edit.bubble.set_theme(theme)
+        if hasattr(self, "canvas_view") and self.canvas_view:
+            self.canvas_view.set_theme(theme)
+        if hasattr(self, "page_card") and self.page_card:
+            self.page_card.set_theme(theme)
+        if hasattr(self, "pages_panel") and self.pages_panel is not None:
+            self.pages_panel.set_theme(theme)
+        if hasattr(self, "text_edit") and self.text_edit:
+            self.text_edit.apply_theme(theme)
+            current_html = self.text_edit.toHtml()
+            cleaned_html = clean_html_backgrounds(current_html, theme)
+            if cleaned_html != current_html:
+                cursor_pos = self.text_edit.textCursor().position()
+                self._suspend_modified = True
+                self.text_edit.setHtml(cleaned_html)
+                self._suspend_modified = False
+                cursor = self.text_edit.textCursor()
+                cursor.setPosition(min(cursor_pos, max(0, self.text_edit.document().characterCount() - 1)))
+                self.text_edit.setTextCursor(cursor)
         tokens = get_tokens(theme)
         self.info_bar.setStyleSheet(f"""
             QWidget#editorInfoBar {{
@@ -816,188 +922,490 @@ class DocumentEditor(QWidget):
                 border-color: {tokens.border_medium};
                 color: {tokens.accent};
             }}
+            QPushButton::menu-indicator {{
+                image: none;
+                width: 0px;
+                height: 0px;
+            }}
         """)
 
     def apply_theme(self, theme: str):
         self.set_theme(theme)
 
     # --- Zoom Controls & Scaling Handlers ---
-    def zoom_in(self):
+    def zoom_in(self, anchor: QPoint = None):
+        if not isinstance(anchor, QPoint):
+            anchor = None
         levels = [50, 75, 90, 100, 110, 125, 150, 175, 200]
         for lvl in levels:
             if lvl > self.current_zoom:
-                self.set_zoom(lvl)
+                self.set_zoom(lvl, anchor)
                 return
-        self.set_zoom(min(200, self.current_zoom + 10))
+        self.set_zoom(min(200, self.current_zoom + 10), anchor)
 
-    def zoom_out(self):
+    def zoom_out(self, anchor: QPoint = None):
+        if not isinstance(anchor, QPoint):
+            anchor = None
         levels = [50, 75, 90, 100, 110, 125, 150, 175, 200]
         for lvl in reversed(levels):
             if lvl < self.current_zoom:
-                self.set_zoom(lvl)
+                self.set_zoom(lvl, anchor)
                 return
-        self.set_zoom(max(50, self.current_zoom - 10))
+        self.set_zoom(max(50, self.current_zoom - 10), anchor)
 
     def reset_zoom(self):
         self.set_zoom(100)
 
-    def set_zoom(self, percent: int):
+    def fit_to_width(self):
+        if hasattr(self, "canvas_view") and hasattr(self, "page_card"):
+            self.canvas_view.fit_to_width(self.page_card.width())
+
+    def fit_to_page(self):
+        if hasattr(self, "canvas_view") and hasattr(self, "page_card"):
+            base_page_h = 794 if self.current_page_size == "A5" else 1123
+            self.canvas_view.fit_to_page(self.page_card.width(), base_page_h)
+
+    def set_zoom(self, percent: int, anchor: QPoint = None):
+        if not isinstance(anchor, QPoint):
+            anchor = None
         percent = max(50, min(200, percent))
-        if self.current_zoom == percent:
-            return
-
-        old_step = self.current_zoom_step
-        new_step = self._get_zoom_step_for_percent(percent)
-        step_diff = new_step - old_step
-
-        if step_diff > 0:
-            self.text_edit.zoomIn(step_diff)
-        elif step_diff < 0:
-            self.text_edit.zoomOut(abs(step_diff))
-
         self.current_zoom = percent
-        self.current_zoom_step = new_step
 
-        self._apply_zoom_layout()
+        if hasattr(self, "canvas_view"):
+            self.canvas_view.set_zoom(percent, anchor)
+
+        if hasattr(self, "zoom_slider") and self.zoom_slider.value() != percent:
+            self.zoom_slider.blockSignals(True)
+            self.zoom_slider.setValue(percent)
+            self.zoom_slider.blockSignals(False)
+
+        if hasattr(self, "btn_zoom_pct"):
+            self.btn_zoom_pct.setText(f"{percent}%")
+
         self.zoom_changed.emit(self.current_zoom)
 
-    def _get_zoom_step_for_percent(self, percent: int) -> int:
-        if percent <= 50:
-            return -4
-        elif percent <= 75:
-            return -2
-        elif percent <= 90:
-            return -1
-        elif percent == 100:
-            return 0
-        elif percent <= 110:
-            return 1
-        elif percent <= 125:
-            return 2
-        elif percent <= 150:
-            return 4
-        elif percent <= 175:
-            return 6
-        else:
-            return 8
+    def _on_canvas_zoom_changed(self, percent: int):
+        self.current_zoom = percent
+        if hasattr(self, "zoom_slider") and self.zoom_slider.value() != percent:
+            self.zoom_slider.blockSignals(True)
+            self.zoom_slider.setValue(percent)
+            self.zoom_slider.blockSignals(False)
+        if hasattr(self, "btn_zoom_pct"):
+            self.btn_zoom_pct.setText(f"{percent}%")
+        self.zoom_changed.emit(self.current_zoom)
 
     def _on_slider_zoom_changed(self, value: int):
         rounded = int(round(value / 5.0) * 5)
         self.set_zoom(rounded)
 
-    def _apply_zoom_layout(self):
-        old_width = self.page_card.width() if hasattr(self, "page_card") and self.page_card.width() > 0 else 0
-        factor = self.current_zoom / 100.0
+    def _max_content_height(self, page_index: int = 0) -> int:
+        base_page_h = 794 if self.current_page_size == "A5" else 1123
+        top_mm, bottom_mm, _, _ = self.current_margins_mm
+        px_per_mm = 96 / 25.4
+        top_px = max(10, int(round(top_mm * px_per_mm)))
+        bottom_px = max(10, int(round(bottom_mm * px_per_mm)))
+        return max(150, base_page_h - top_px - bottom_px)
 
-        # Recalibrated base dimensions where 100% zoom = comfortable 75% scale
-        # Use the real page size at 96 DPI so 100% zoom and millimetre margins
-        # behave like a familiar word processor.
-        base_width = 559 if self.current_page_size == "A5" else 794
-        scaled_width = int(base_width * factor)
-        self.page_card.setFixedWidth(scaled_width)
+    def _page_body_height(self):
+        return self._max_content_height(0)
+
+    def _refresh_pages_model(self):
+        """Build the single live page list from document layout positions.
+
+        The panel's list and the main document view always stay in sync by
+        reading from this same ordered list of Page objects.
+        """
+        if not hasattr(self, "text_edit") or not self.text_edit.document():
+            return
+        doc = self.text_edit.document()
+        block = doc.begin()
+        page_starts = [0]
+        while block.isValid():
+            if block.position() > 0:
+                fmt = block.blockFormat()
+                if bool(fmt.pageBreakPolicy() & QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore):
+                    page_starts.append(block.position())
+            block = block.next()
+
+        doc_len = doc.characterCount()
+        new_pages = []
+        for i, s in enumerate(page_starts):
+            e = (page_starts[i + 1] - 1) if (i + 1 < len(page_starts)) else (doc_len - 1)
+            new_pages.append(Page(self, start_pos=s, end_pos=e))
+
+        self.pages = new_pages
+        if hasattr(self, "lbl_page_info"):
+            self._update_page_info()
+        if hasattr(self, "pages_panel") and self.pages_panel is not None and self.pages_panel.isVisible():
+            self.pages_panel.refresh()
+
+    def get_current_page_number(self) -> int:
+        """Derived live from list index at render/display time."""
+        if not self.pages:
+            return 1
+        pos = self.text_edit.textCursor().position()
+        for page in self.pages:
+            if page.start_pos <= pos <= page.end_pos:
+                return page.number
+        return len(self.pages)
+
+    def _current_page_number(self):
+        return self.get_current_page_number()
+
+    def show_pages_panel(self, anchor=None):
+        """Opens the single Pages panel listing every page with live sync."""
+        self._refresh_pages_model()
+        if not hasattr(self, "pages_panel") or self.pages_panel is None:
+            self.pages_panel = PagesPanel(self)
+            self.pages_panel.jump_requested.connect(self._jump_to_page)
+            self.pages_panel.add_requested.connect(self._add_page)
+            self.pages_panel.delete_requested.connect(self._delete_page)
+
+        if self.pages_panel.isVisible():
+            self.pages_panel.close()
+            return
+
+        if anchor is not None:
+            target_pt = anchor.mapToGlobal(QPoint(0, anchor.height() + 4))
+            self.pages_panel.popup_at(target_pt)
+        else:
+            global_pt = self.mapToGlobal(QPoint(self.width() // 2 - 140, 60))
+            self.pages_panel.popup_at(global_pt)
+
+    def _jump_to_page(self, index: int):
+        self._refresh_pages_model()
+        if not self.pages or not (0 <= index < len(self.pages)):
+            return
+        page = self.pages[index]
+
+        base_page_h = 794 if self.current_page_size == "A5" else 1123
+        desk_gap = 24
+        target_scene_y = 20 + index * (base_page_h + desk_gap)
+
+        if hasattr(self, "canvas_view") and self.canvas_view:
+            v_bar = self.canvas_view.verticalScrollBar()
+            if v_bar:
+                factor = self.canvas_view.zoom_percent() / 100.0
+                v_bar.setValue(int(target_scene_y * factor))
+
+        doc = self.text_edit.document()
+        cursor = QTextCursor(doc)
+        cursor.setPosition(max(0, min(page.start_pos, doc.characterCount() - 1)))
+        self.text_edit.setTextCursor(cursor)
+        self.text_edit.setFocus()
+        self.ensure_cursor_visible()
+        self._update_page_info()
+
+    def _add_page(self):
+        """Appends a new blank page at the end of the document, hooked into undo/redo."""
+        doc = self.text_edit.document()
+        layout = doc.documentLayout()
+        cursor = QTextCursor(doc)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.beginEditBlock()
+        block_format = QTextBlockFormat()
+        block_format.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+
+        base_page_w = 559 if self.current_page_size == "A5" else 794
+        base_page_h = 794 if self.current_page_size == "A5" else 1123
+        desk_gap = 24
+
+        top_mm, bottom_mm, _, _ = self.current_margins_mm
+        px_per_mm = 96 / 25.4
+        top_px = max(10, int(round(top_mm * px_per_mm)))
+        bottom_px = max(10, int(round(bottom_mm * px_per_mm)))
+
+        next_page_idx = max(1, len(self.pages))
+        target_y_local = next_page_idx * (base_page_h + desk_gap)
+        prev_block = doc.lastBlock()
+        prev_bottom = layout.blockBoundingRect(prev_block).bottom() if (prev_block and prev_block.isValid()) else 0.0
+        needed_margin = max(0, int(round(target_y_local - prev_bottom)))
+        block_format.setTopMargin(needed_margin)
+
+        cursor.insertBlock(block_format)
+        cursor.endEditBlock()
+
+        self.text_edit.setTextCursor(cursor)
+        self._refresh_pages_model()
+        self._update_card_geometry()
+        self._jump_to_page(len(self.pages) - 1)
+        self.note_modified.emit()
+
+    def _delete_page(self, index: int):
+        """Deletes page from document and hooks into the existing undo/redo stack."""
+        self._refresh_pages_model()
+        if len(self.pages) <= 1 or not (0 <= index < len(self.pages)):
+            return
+
+        page = self.pages[index]
+        doc = self.text_edit.document()
+        cursor = QTextCursor(doc)
+        cursor.beginEditBlock()
+
+        if index == 0:
+            next_page = self.pages[1]
+            cursor.setPosition(0)
+            cursor.setPosition(next_page.start_pos, QTextCursor.MoveMode.KeepAnchor)
+            cursor.removeSelectedText()
+            first_block = doc.begin()
+            if first_block.isValid():
+                cur_first = QTextCursor(first_block)
+                fmt = first_block.blockFormat()
+                fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_None)
+                fmt.setTopMargin(0)
+                cur_first.setBlockFormat(fmt)
+        else:
+            start = page.start_pos
+            end = min(page.end_pos + 1, doc.characterCount() - 1)
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            cursor.removeSelectedText()
+
+        cursor.endEditBlock()
+        self.text_edit.setTextCursor(cursor)
+        self._refresh_pages_model()
+        self._do_check_auto_overflow()
+        self._update_card_geometry()
+        self._update_page_info()
+        self.text_edit.setFocus()
+        self.note_modified.emit()
+
+    def _check_auto_overflow(self):
+        """Monitors content height and handles Word-style auto page creation and deletion."""
+        if self._suspend_modified or self._is_paginating or not hasattr(self, "text_edit"):
+            return
+        if hasattr(self, "_overflow_timer"):
+            self._overflow_timer.start(50)
+        else:
+            self._do_check_auto_overflow()
+
+    def _do_check_auto_overflow(self):
+        if not hasattr(self, "text_edit") or not self.text_edit.document():
+            return
+        if self._suspend_modified or self._is_paginating:
+            return
+
+        doc = self.text_edit.document()
+        layout = doc.documentLayout()
+        if not layout:
+            return
+
+        self._is_paginating = True
+        try:
+            self._refresh_pages_model()
+
+            base_page_w = 559 if self.current_page_size == "A5" else 794
+            base_page_h = 794 if self.current_page_size == "A5" else 1123
+            desk_gap = 24
+
+            top_mm, bottom_mm, _, _ = self.current_margins_mm
+            px_per_mm = 96 / 25.4
+            top_px = max(10, int(round(top_mm * px_per_mm)))
+            bottom_px = max(10, int(round(bottom_mm * px_per_mm)))
+            content_h = base_page_h - top_px - bottom_px
+
+            cursor_pos = self.text_edit.textCursor().position()
+
+            # 1. Auto-remove trailing empty page if content no longer overflows:
+            # Only if empty and at the end — never auto-delete a page with content,
+            # never delete page 1, and NEVER auto-delete if cursor is currently on that page!
+            if len(self.pages) > 1:
+                last_page = self.pages[-1]
+                prev_page = self.pages[-2]
+                cursor_on_last_page = (last_page.start_pos <= cursor_pos <= last_page.end_pos + 1)
+                if not cursor_on_last_page and last_page.is_empty():
+                    if prev_page.get_content_height() <= content_h:
+                        block = doc.findBlock(last_page.start_pos)
+                        if block.isValid():
+                            cur = QTextCursor(block)
+                            cur.beginEditBlock()
+                            fmt = block.blockFormat()
+                            fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_None)
+                            fmt.setTopMargin(0)
+                            cur.setBlockFormat(fmt)
+                            if block.length() <= 1 and block.position() > 0:
+                                cur.select(QTextCursor.SelectionType.BlockUnderCursor)
+                                cur.removeSelectedText()
+                            cur.endEditBlock()
+                            self._refresh_pages_model()
+                            self._update_card_geometry()
+                            return
+
+            # 2. Check and realign existing page breaks & handle new overflows
+            curr_page = 0
+            page_top_y = 0.0
+            block = doc.begin()
+            prev_block = None
+            splits_count = 0
+            max_splits = 200
+
+            while block.isValid() and splits_count < max_splits:
+                fmt = block.blockFormat()
+                is_page_break = bool(fmt.pageBreakPolicy() & QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+
+                if is_page_break and block.position() > 0:
+                    curr_page += 1
+                    page_top_y = curr_page * (base_page_h + desk_gap)
+                    # Align this block so it starts at exactly page_top_y
+                    if prev_block is not None and prev_block.isValid():
+                        prev_bottom = layout.blockBoundingRect(prev_block).bottom()
+                        expected_margin = max(0, int(round(page_top_y - prev_bottom)))
+                        if fmt.topMargin() != expected_margin:
+                            cur = QTextCursor(block)
+                            cur.beginEditBlock()
+                            fmt.setTopMargin(expected_margin)
+                            cur.setBlockFormat(fmt)
+                            cur.endEditBlock()
+
+                rect = layout.blockBoundingRect(block)
+                block_bottom = rect.bottom()
+                allowed_bottom = page_top_y + content_h
+
+                if block_bottom > (allowed_bottom + 2):
+                    # Check if block has multiple lines and can be split at line boundary
+                    block_layout = block.layout()
+                    split_done = False
+                    if block_layout and block_layout.lineCount() > 1:
+                        for line_idx in range(block_layout.lineCount()):
+                            line = block_layout.lineAt(line_idx)
+                            line_bottom = rect.top() + line.y() + line.height()
+                            if line_bottom > (allowed_bottom + 1):
+                                if line_idx > 0:
+                                    split_pos = block.position() + line.textStart()
+                                    cur = QTextCursor(doc)
+                                    cur.setPosition(split_pos)
+                                    cur.beginEditBlock()
+                                    bf = QTextBlockFormat()
+                                    bf.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                                    next_page_idx = curr_page + 1
+                                    next_page_top = next_page_idx * (base_page_h + desk_gap)
+                                    prev_line = block_layout.lineAt(line_idx - 1)
+                                    line_prev_bottom = rect.top() + prev_line.y() + prev_line.height()
+                                    needed_margin = max(0, int(round(next_page_top - line_prev_bottom)))
+                                    bf.setTopMargin(needed_margin)
+                                    cur.insertBlock(bf)
+                                    cur.endEditBlock()
+                                    split_done = True
+                                    splits_count += 1
+                                    break
+                    if split_done:
+                        prev_block = block
+                        block = block.next()
+                        continue
+
+                    next_block = block.next()
+                    if next_block.isValid():
+                        cur = QTextCursor(next_block)
+                        cur.beginEditBlock()
+                        next_fmt = next_block.blockFormat()
+                        next_fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                        next_page_idx = curr_page + 1
+                        next_page_top = next_page_idx * (base_page_h + desk_gap)
+                        needed_margin = max(0, int(round(next_page_top - block_bottom)))
+                        next_fmt.setTopMargin(needed_margin)
+                        cur.setBlockFormat(next_fmt)
+                        cur.endEditBlock()
+                        splits_count += 1
+                        prev_block = block
+                        block = next_block
+                        continue
+                    else:
+                        # At the very end of document
+                        if block.length() <= 1:
+                            cur = QTextCursor(block)
+                            cur.beginEditBlock()
+                            fmt = block.blockFormat()
+                            fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                            next_page_idx = curr_page + 1
+                            next_page_top = next_page_idx * (base_page_h + desk_gap)
+                            prev_bottom = layout.blockBoundingRect(prev_block).bottom() if (prev_block and prev_block.isValid()) else 0.0
+                            needed_margin = max(0, int(round(next_page_top - prev_bottom)))
+                            fmt.setTopMargin(needed_margin)
+                            cur.setBlockFormat(fmt)
+                            cur.endEditBlock()
+                            splits_count += 1
+                        else:
+                            cur = QTextCursor(block)
+                            cur.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+                            cur.beginEditBlock()
+                            bf = QTextBlockFormat()
+                            bf.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                            next_page_idx = curr_page + 1
+                            next_page_top = next_page_idx * (base_page_h + desk_gap)
+                            needed_margin = max(0, int(round(next_page_top - block_bottom)))
+                            bf.setTopMargin(needed_margin)
+                            cur.insertBlock(bf)
+                            cur.endEditBlock()
+                            splits_count += 1
+                        break
+
+                prev_block = block
+                block = block.next()
+
+            self._refresh_pages_model()
+            self._update_card_geometry()
+        finally:
+            self._is_paginating = False
+
+    def _update_card_geometry(self):
+        if not hasattr(self, "page_card") or not hasattr(self, "text_edit"):
+            return
+        base_page_w = 559 if self.current_page_size == "A5" else 794
+        base_page_h = 794 if self.current_page_size == "A5" else 1123
+        desk_gap = 24
+
+        num_pages = max(1, len(self.pages))
+        total_card_h = num_pages * base_page_h + (num_pages - 1) * desk_gap
+
+        self.page_card.setFixedWidth(base_page_w)
+        self.page_card.setFixedHeight(total_card_h)
 
         top_mm, bottom_mm, left_mm, right_mm = self.current_margins_mm
         px_per_mm = 96 / 25.4
-        left_px = max(10, int(left_mm * px_per_mm * factor))
-        top_px = max(10, int(top_mm * px_per_mm * factor))
-        right_px = max(10, int(right_mm * px_per_mm * factor))
-        bottom_px = max(10, int(bottom_mm * px_per_mm * factor))
+        left_px = max(10, int(round(left_mm * px_per_mm)))
+        top_px = max(10, int(round(top_mm * px_per_mm)))
+        right_px = max(10, int(round(right_mm * px_per_mm)))
+        bottom_px = max(10, int(round(bottom_mm * px_per_mm)))
+
         self.card_layout.setContentsMargins(left_px, top_px, right_px, bottom_px)
-        self._adjust_editor_height()
 
-        title_font_size = max(16, int(27 * factor))
-        self.title_input.setStyleSheet(f"""
-            QLineEdit {{
-                font-size: {title_font_size}px;
-                font-weight: 700;
-                color: #0f172a;
-                background-color: transparent;
-                border: none;
-                border-radius: 0px;
-                padding: 2px 0 10px 0;
-            }}
-            QLineEdit:focus {{
-                border-bottom: 2px solid #6366f1;
-            }}
-        """)
+        edit_h = max(200, total_card_h - top_px - bottom_px)
+        self.text_edit.setFixedHeight(edit_h)
 
-        if hasattr(self, "zoom_slider") and self.zoom_slider.value() != self.current_zoom:
-            self.zoom_slider.blockSignals(True)
-            self.zoom_slider.setValue(self.current_zoom)
-            self.zoom_slider.blockSignals(False)
+        if hasattr(self, "canvas_view") and self.canvas_view:
+            self.canvas_view.update_scene_geometry(base_page_w, total_card_h)
 
-        if hasattr(self, "btn_zoom_pct"):
-            self.btn_zoom_pct.setText(f"{self.current_zoom}%")
+        self.page_card.update()
 
-        # Keep canvas desk wide enough for paper plus 40px margins on both sides
-        min_canvas_w = scaled_width + 80
-        if hasattr(self, "page_container"):
-            self.page_container.setMinimumWidth(min_canvas_w)
+    def _apply_zoom_layout(self):
+        self._update_card_geometry()
 
-        # Maintain symmetrical horizontal zoom centering
-        self._center_scroll_symmetrically(old_width, scaled_width)
+    def _adjust_editor_height(self):
+        self._update_card_geometry()
 
-    def _center_scroll_symmetrically(self, old_width: int, new_width: int):
-        if not hasattr(self, "scroll_area") or not self.scroll_area.viewport():
+    def _on_cursor_position_changed(self):
+        self._update_cursor_context()
+        self.ensure_cursor_visible()
+
+    def ensure_cursor_visible(self):
+        if not hasattr(self, "canvas_view") or not self.canvas_view:
             return
-
-        v_w = self.scroll_area.viewport().width()
-        min_canvas_w = new_width + 80
-
-        if min_canvas_w > v_w:
-            h_bar = self.scroll_area.horizontalScrollBar()
-            old_canvas_w = (old_width + 80) if old_width > 0 else min_canvas_w
-            old_center = int((old_canvas_w - v_w) / 2) if old_canvas_w > v_w else 0
-            user_offset = (h_bar.value() - old_center) if (old_canvas_w > v_w and h_bar.maximum() > 0) else 0
-            target_scroll = max(0, int((min_canvas_w - v_w) / 2) + user_offset)
-
-            if h_bar.maximum() > 0:
-                h_bar.setValue(min(h_bar.maximum(), target_scroll))
-
-            def _apply_after_layout():
-                if hasattr(self, "scroll_area") and self.scroll_area.viewport():
-                    h = self.scroll_area.horizontalScrollBar()
-                    h.setValue(min(h.maximum(), target_scroll))
-
-            QTimer.singleShot(0, _apply_after_layout)
-        else:
-            QTimer.singleShot(0, lambda: self.scroll_area.horizontalScrollBar().setValue(0))
+        cursor = self.text_edit.textCursor()
+        rect = self.text_edit.cursorRect(cursor)
+        top_mm, _, left_mm, _ = self.current_margins_mm
+        px_per_mm = 96 / 25.4
+        left_px = max(10, int(round(left_mm * px_per_mm)))
+        top_px = max(10, int(round(top_mm * px_per_mm)))
+        scene_x = 40 + left_px + rect.x()
+        scene_y = 20 + top_px + rect.y()
+        scene_rect = QRectF(scene_x - 20, scene_y - 20, max(40, rect.width() + 40), rect.height() + 50)
+        self.canvas_view.ensureVisible(scene_rect, 20, 30)
 
     def _on_viewport_resized(self):
-        if not hasattr(self, "scroll_area") or not self.scroll_area.viewport():
-            return
-        v_w = self.scroll_area.viewport().width()
-        scaled_width = self.page_card.width() if hasattr(self, "page_card") else 630
-        min_canvas_w = scaled_width + 80
-        if min_canvas_w > v_w:
-            h_bar = self.scroll_area.horizontalScrollBar()
-            target_scroll = max(0, min(h_bar.maximum(), int((min_canvas_w - v_w) / 2)))
-            h_bar.setValue(target_scroll)
-        else:
-            self.scroll_area.horizontalScrollBar().setValue(0)
+        pass
 
     def resizeEvent(self, event: QResizeEvent):
         super().resizeEvent(event)
-        self._on_viewport_resized()
-
-    def _adjust_editor_height(self):
-        if not hasattr(self, "text_edit") or not hasattr(self, "page_card"):
-            return
-        factor = self.current_zoom / 100.0
-        base_page_h = 794 if self.current_page_size == "A5" else 1123
-        scaled_page_h = int(base_page_h * factor)
-        margins = self.card_layout.contentsMargins()
-        fixed_content = (
-            margins.top() + margins.bottom()
-            + self.title_input.sizeHint().height()
-            + self.card_layout.spacing() + 40
-        )
-        min_editor_h = max(int(280 * factor), scaled_page_h - fixed_content)
-
-        # Dynamically expand editor height when document text exceeds single page
-        doc_h = int(self.text_edit.document().size().height()) if self.text_edit.document() else 0
-        target_h = max(min_editor_h, doc_h + 36)
-        self.text_edit.setMinimumHeight(target_h)
 
     def _build_zoom_menu(self):
         self.zoom_menu.clear()
@@ -1006,22 +1414,35 @@ class DocumentEditor(QWidget):
             label = f"{p}%" + (" (Default)" if p == 100 else "")
             action = self.zoom_menu.addAction(label)
             action.triggered.connect(lambda checked=False, val=p: self.set_zoom(val))
+        self.zoom_menu.addSeparator()
+        act_fit_w = self.zoom_menu.addAction("Fit to Width")
+        act_fit_w.triggered.connect(self.fit_to_width)
+        act_fit_p = self.zoom_menu.addAction("Fit to Page")
+        act_fit_p.triggered.connect(self.fit_to_page)
+        act_reset = self.zoom_menu.addAction("Reset to 100%")
+        act_reset.triggered.connect(self.reset_zoom)
 
     # --- Page Size & Margins Handlers ---
     def set_page_size(self, size_name: str):
         self.current_page_size = size_name
-        self._apply_zoom_layout()
+        self._update_card_geometry()
+        self._refresh_pages_model()
+        self._do_check_auto_overflow()
         self._update_page_info()
 
     def set_margins(self, top_mm: int, bottom_mm: int, left_mm: int, right_mm: int):
         self.current_margins_mm = (top_mm, bottom_mm, left_mm, right_mm)
-        self._apply_zoom_layout()
+        self._update_card_geometry()
+        self._refresh_pages_model()
+        self._do_check_auto_overflow()
         self._update_page_info()
 
     def _update_page_info(self):
         t, b, l, r = self.current_margins_mm
         margin_label = "Normal" if l == 25 else ("Narrow" if l == 13 else ("Wide" if l == 50 else f"{l}mm"))
-        self.lbl_page_info.setText(f"{self.current_page_size}  |  {margin_label} Margins")
+        page_count = len(getattr(self, "pages", [])) or 1
+        current_page = self._current_page_number() if hasattr(self, "text_edit") else 1
+        self.lbl_page_info.setText(f"{self.current_page_size}  |  {margin_label} Margins  |  Page {current_page} of {page_count}")
 
     def _trigger_copilot(self):
         cursor = self.text_edit.textCursor()
@@ -1031,9 +1452,11 @@ class DocumentEditor(QWidget):
 
     def _on_content_changed(self):
         self._update_stats()
+        tokens = get_tokens(self._current_theme)
         self.lbl_status.setText("Unsaved changes...")
-        self.lbl_status.setStyleSheet("color: #f59e0b; font-size: 11px;")
+        self.lbl_status.setStyleSheet(f"color: {tokens.warning}; font-size: 11px;")
         self.note_modified.emit()
+        self._check_auto_overflow()
 
     def _update_stats(self):
         text = self.text_edit.toPlainText().strip()
@@ -1042,35 +1465,35 @@ class DocumentEditor(QWidget):
         self.lbl_stats.setText(f"{words} words  |  {chars} characters")
 
     def _update_cursor_context(self):
-        cursor = self.text_edit.textCursor()
-        table = cursor.currentTable()
-        if table is not None:
-            cell = cursor.currentTableCell()
-            if cell.isValid():
-                self.lbl_page_info.setText(f"Table  |  Row {cell.row() + 1}, column {cell.column() + 1}")
-                return
         self._update_page_info()
 
     def set_content(self, title: str, html_content: str):
+        self._suspend_modified = True
         self.blockSignals(True)
         self.title_input.setText(title)
-        self.text_edit.setHtml(html_content)
-        if self.current_zoom_step != 0:
-            self.text_edit.zoomIn(self.current_zoom_step)
+        theme = getattr(self, "_current_theme", config.get("theme", "dark"))
+        cleaned_html = clean_html_backgrounds(html_content, theme)
+        self.text_edit.setHtml(cleaned_html)
         self._update_stats()
-        self._adjust_editor_height()
-        self.set_saved_status("Saved")
         self.blockSignals(False)
+        self._suspend_modified = False
+        self._refresh_pages_model()
+        self._do_check_auto_overflow()
+        self._update_card_geometry()
+        self.set_saved_status("Saved")
 
     def get_title(self) -> str:
-        return self.title_input.text().strip() or "Untitled Document"
+        t = self.title_input.text().strip()
+        if t and t.lower() not in ("untitled document", "untitled note"):
+            return t
+        first_line = self.text_edit.toPlainText().strip().split("\n")[0].strip()
+        if first_line:
+            clean = first_line.lstrip("#*-•123456789. ")[:50].strip()
+            if clean:
+                return clean
+        return "Untitled Note"
 
     def get_html(self) -> str:
-        if self.current_zoom_step != 0:
-            self.text_edit.zoomOut(self.current_zoom_step)
-            html = self.text_edit.toHtml()
-            self.text_edit.zoomIn(self.current_zoom_step)
-            return html
         return self.text_edit.toHtml()
 
     def get_plain_text(self) -> str:
@@ -1097,11 +1520,12 @@ class DocumentEditor(QWidget):
         self.text_edit.setTextCursor(cursor)
 
     def set_saved_status(self, text: str = "Saved"):
+        tokens = get_tokens(self._current_theme)
         self.lbl_status.setText(text)
         if text.startswith("Saved"):
-            self.lbl_status.setStyleSheet("color: #10b981; font-size: 11px; font-weight: 500;")
+            self.lbl_status.setStyleSheet(f"color: {tokens.success}; font-size: 11px; font-weight: 500;")
         else:
-            self.lbl_status.setStyleSheet("color: #f59e0b; font-size: 11px;")
+            self.lbl_status.setStyleSheet(f"color: {tokens.warning}; font-size: 11px;")
 
     def get_document(self) -> QTextDocument:
         return self.text_edit.document()

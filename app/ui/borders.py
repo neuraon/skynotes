@@ -1,9 +1,7 @@
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QSpinBox,
-    QPushButton, QFrame, QMenu, QColorDialog
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QSpinBox, QPushButton
 )
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QTextCursor
+from PyQt6.QtCore import Qt
 
 from app.config import config
 from app.ui.style import get_tokens

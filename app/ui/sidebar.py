@@ -1,26 +1,57 @@
-from typing import Optional
+import json
+from typing import Optional, List, Dict
+from datetime import datetime, timezone
+
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QToolButton,
-    QListWidget, QListWidgetItem, QTreeWidget, QTreeWidgetItem,
-    QMenu, QInputDialog, QMessageBox, QLabel, QFrame
+    QMenu, QMessageBox, QLabel, QFrame, QScrollArea, QDialog,
+    QTreeWidget, QTreeWidgetItem, QToolTip
 )
-from PyQt6.QtCore import pyqtSignal, Qt, QSize, QPoint
-from PyQt6.QtGui import QIcon, QAction
+from PyQt6.QtCore import pyqtSignal, Qt, QSize, QPoint, QMimeData, QTimer
+from PyQt6.QtGui import QIcon, QAction, QDrag, QPixmap, QPainter, QColor, QFont, QKeySequence
+
 from app.core.storage import storage
 from app.ui.icons import get_fa_icon
 from app.config import config
+from app.ui.style import get_tokens, UI
+
+MIME_TYPE_ITEM = "application/x-skynotes-item"
 
 
-from app.ui.style import get_tokens
+def format_relative_time(date_str: str) -> str:
+    """Format an ISO/UTC datetime string into a calm, human-friendly relative label."""
+    if not date_str:
+        return ""
+    try:
+        dt = datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        diff = (now - dt).total_seconds()
+        if diff < 60:
+            return "Just now"
+        elif diff < 3600:
+            m = max(1, int(diff / 60))
+            return f"{m}m ago"
+        elif diff < 86400:
+            h = max(1, int(diff / 3600))
+            return f"{h}h ago"
+        elif diff < 86400 * 7:
+            d = max(1, int(diff / 86400))
+            return f"{d}d ago"
+        else:
+            return dt.strftime("%b %d")
+    except Exception:
+        return date_str.split(" ")[0] if " " in date_str else date_str
 
 
 class ElidedLabel(QLabel):
     """QLabel that automatically truncates text with an ellipsis when width is constrained."""
 
+    double_clicked = pyqtSignal()
+
     def __init__(self, text: str = "", parent=None):
         super().__init__(parent)
         self._full_text = text
-        self.setMinimumWidth(30)
+        self.setMinimumWidth(20)
         self._update_elided_text()
 
     def set_full_text(self, text: str):
@@ -28,9 +59,23 @@ class ElidedLabel(QLabel):
         self.setToolTip(text)
         self._update_elided_text()
 
+    def get_full_text(self) -> str:
+        return self._full_text
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_elided_text()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_elided_text()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.double_clicked.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def _update_elided_text(self):
         metrics = self.fontMetrics()
@@ -38,148 +83,871 @@ class ElidedLabel(QLabel):
         self.setText(elided)
 
 
-class NoteItemWidget(QFrame):
-    """Custom interactive note row widget with file icon, title, active state, and calm square hover action button."""
+class InlineRenameEdit(QLineEdit):
+    """Inline text editor for files and folders with Enter-to-save and Esc-to-cancel."""
 
-    selected = pyqtSignal(int)
-    delete_requested = pyqtSignal(int, str)
-    context_menu_requested = pyqtSignal(int, QPoint)
+    committed = pyqtSignal(str)
+    cancelled = pyqtSignal()
 
-    def __init__(self, note_id: int, title: str, is_pinned: bool, is_active: bool = False, theme: str = "dark", parent=None):
-        super().__init__(parent)
-        self.note_id = note_id
-        self.title_text = title
-        self.is_pinned = is_pinned
-        self.is_active = is_active
-        self.is_hovered = False
+    def __init__(self, text: str, theme: str = "dark", parent=None):
+        super().__init__(text, parent)
         self.theme = theme
-        self.setObjectName("noteItemWidget")
+        self._is_finishing = False
+        self.setFrame(False)
+        self._apply_style()
+        self.selectAll()
+
+    def _apply_style(self):
+        tokens = get_tokens(self.theme)
+        self.setStyleSheet(f"""
+            QLineEdit {{
+                background-color: {tokens.bg_input};
+                color: {tokens.text_primary};
+                border: 1.5px solid {tokens.accent};
+                border-radius: 4px;
+                padding: 2px 6px;
+                min-height: 20px;
+                font-size: 12px;
+                font-weight: 500;
+                selection-background-color: {tokens.accent};
+                selection-color: {tokens.text_on_accent};
+            }}
+        """)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if not self._is_finishing:
+                self._is_finishing = True
+                self.committed.emit(self.text().strip())
+            event.accept()
+        elif event.key() == Qt.Key.Key_Escape:
+            if not self._is_finishing:
+                self._is_finishing = True
+                self.cancelled.emit()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def focusOutEvent(self, event):
+        if not self._is_finishing:
+            self._is_finishing = True
+            text = self.text().strip()
+            if not text:
+                self.cancelled.emit()
+            else:
+                self.committed.emit(text)
+        super().focusOutEvent(event)
+
+
+class MoveItemDialog(QDialog):
+    """Clean dialog to choose a target destination folder for a note or folder."""
+
+    def __init__(self, item_type: str, item_id: int, current_parent_id: Optional[int], theme: str = "dark", parent=None):
+        super().__init__(parent)
+        self.item_type = item_type
+        self.item_id = item_id
+        self.current_parent_id = current_parent_id
+        self.theme = theme
+        self.selected_target_id: Optional[int] = None
+        self.setWindowTitle(f"Move {'Folder' if item_type == 'folder' else 'Note'}")
+        self.setMinimumSize(320, 380)
+        self._init_ui()
+        self._apply_theme()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+
+        lbl_prompt = QLabel("Select destination folder:")
+        lbl_prompt.setStyleSheet("font-weight: 600; font-size: 13px;")
+        layout.addWidget(lbl_prompt)
+
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        self.tree.itemSelectionChanged.connect(self._on_selection_changed)
+        layout.addWidget(self.tree)
+
+        # Buttons
+        btn_box = QHBoxLayout()
+        btn_box.addStretch()
+
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.clicked.connect(self.reject)
+        btn_box.addWidget(self.btn_cancel)
+
+        self.btn_move = QPushButton("Move Here")
+        self.btn_move.setObjectName("primaryButton")
+        self.btn_move.clicked.connect(self._on_move_confirmed)
+        btn_box.addWidget(self.btn_move)
+
+        layout.addLayout(btn_box)
+        self._populate_tree()
+
+    def _apply_theme(self):
+        tokens = get_tokens(self.theme)
+        self.setStyleSheet(f"""
+            QDialog {{
+                background-color: {tokens.bg_surface};
+                color: {tokens.text_primary};
+            }}
+            QTreeWidget {{
+                background-color: {tokens.bg_surface_elevated};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 6px;
+                padding: 4px;
+            }}
+            QTreeWidget::item {{
+                padding: 6px 8px;
+                border-radius: 4px;
+            }}
+            QTreeWidget::item:hover {{
+                background-color: {tokens.bg_surface_hover};
+            }}
+            QTreeWidget::item:selected {{
+                background-color: {tokens.accent};
+                color: {tokens.text_on_accent};
+            }}
+        """)
+
+    def _populate_tree(self):
+        self.tree.clear()
+        tokens = get_tokens(self.theme)
+
+        # Root "Home" option
+        root_item = QTreeWidgetItem(["Home (Root)"])
+        root_item.setIcon(0, get_fa_icon("house", self.theme, 14, custom_color=tokens.accent))
+        root_item.setData(0, Qt.ItemDataRole.UserRole, None)
+        self.tree.addTopLevelItem(root_item)
+
+        all_folders = storage.get_folders()
+        by_parent = {}
+        for f in all_folders:
+            by_parent.setdefault(f["parent_id"], []).append(f)
+
+        folder_color = tokens.folder_icon
+
+        def add_subfolders(parent_item, parent_id):
+            for f in by_parent.get(parent_id, []):
+                # Disallow moving folder into itself or its descendants
+                is_invalid = False
+                if self.item_type == "folder":
+                    if f["id"] == self.item_id or storage.is_descendant_folder(self.item_id, f["id"]):
+                        is_invalid = True
+
+                item = QTreeWidgetItem([f["name"]])
+                item.setIcon(0, get_fa_icon("folder", self.theme, 14, custom_color=folder_color))
+                item.setData(0, Qt.ItemDataRole.UserRole, f["id"])
+
+                if is_invalid:
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+                    item.setToolTip(0, "Cannot move a folder into itself or its subfolders")
+
+                parent_item.addChild(item)
+                add_subfolders(item, f["id"])
+
+        add_subfolders(root_item, None)
+        self.tree.expandAll()
+
+        # Default selection: root item
+        root_item.setSelected(True)
+        self._on_selection_changed()
+
+    def _on_selection_changed(self):
+        items = self.tree.selectedItems()
+        if not items:
+            self.btn_move.setEnabled(False)
+            return
+
+        item = items[0]
+        if not (item.flags() & Qt.ItemFlag.ItemIsEnabled):
+            self.btn_move.setEnabled(False)
+            return
+
+        target_id = item.data(0, Qt.ItemDataRole.UserRole)
+        # Disable if already in this folder
+        if target_id == self.current_parent_id:
+            self.btn_move.setEnabled(False)
+        else:
+            self.btn_move.setEnabled(True)
+
+    def _on_move_confirmed(self):
+        items = self.tree.selectedItems()
+        if not items:
+            return
+        self.selected_target_id = items[0].data(0, Qt.ItemDataRole.UserRole)
+        self.accept()
+
+
+class BreadcrumbSegment(QFrame):
+    """Clickable and drop-target breadcrumb segment (e.g. Home / Projects)."""
+
+    clicked = pyqtSignal(object)       # folder_id (None for Home)
+    item_dropped = pyqtSignal(object)  # folder_id (None for Home)
+
+    def __init__(self, title: str, folder_id: Optional[int], is_last: bool = False, theme: str = "dark", parent=None):
+        super().__init__(parent)
+        self.title_text = title
+        self.folder_id = folder_id
+        self.is_last = is_last
+        self.theme = theme
+        self.is_hovered = False
+        self.is_drop_target = False
+        self.setAcceptDrops(True)
         self._init_ui()
         self.update_style()
 
     def _init_ui(self):
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 4, 8, 4)
-        layout.setSpacing(8)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(4)
 
-        # File icon
-        self.lbl_icon = QLabel()
-        self.lbl_icon.setFixedSize(14, 14)
-        self.lbl_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_icon.setStyleSheet("background: transparent;")
-        layout.addWidget(self.lbl_icon)
-
-        # Pin badge
-        if self.is_pinned:
-            self.lbl_pin = QLabel()
-            self.lbl_pin.setFixedSize(14, 14)
-            self.lbl_pin.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.lbl_pin.setStyleSheet("background: transparent;")
-            layout.addWidget(self.lbl_pin)
-
-        # Note title with auto-ellipsis
-        self.lbl_title = ElidedLabel(self.title_text)
-        self.lbl_title.setToolTip(self.title_text)
-        self.lbl_title.setStyleSheet("background: transparent; border: none; font-size: 12px;")
-        layout.addWidget(self.lbl_title, 1)
-
-        # Calm Square Hover Action Button (24x24 square, non-destructive hover)
-        self.btn_delete = QToolButton()
-        self.btn_delete.setObjectName("noteDeleteBtn")
-        self.btn_delete.setFixedSize(24, 24)
-        self.btn_delete.setIconSize(QSize(13, 13))
-        self.btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_delete.setToolTip("Note Options / Delete")
-        sp = self.btn_delete.sizePolicy()
-        sp.setRetainSizeWhenHidden(True)
-        self.btn_delete.setSizePolicy(sp)
-        self.btn_delete.setVisible(False)
-        self.btn_delete.clicked.connect(self._on_delete_clicked)
-        layout.addWidget(self.btn_delete)
-
-    def _on_delete_clicked(self):
-        self.delete_requested.emit(self.note_id, self.title_text)
-
-    def set_active(self, active: bool):
-        self.is_active = active
-        self.update_style()
-
-    def set_theme(self, theme: str):
-        self.theme = theme
-        self.update_style()
+        self.lbl = QLabel(self.title_text)
+        self.lbl.setStyleSheet("background: transparent; border: none;")
+        layout.addWidget(self.lbl)
 
     def update_style(self):
         tokens = get_tokens(self.theme)
-        if self.is_active:
+
+        if self.is_drop_target:
             bg = tokens.accent_subtle
-            border_left = f"3px solid {tokens.accent}"
-            text_color = tokens.text_primary
-            font_weight = "600"
-            btn_hover_bg = tokens.bg_surface_active
+            border = f"1px dashed {tokens.accent}"
+            color = tokens.accent
+        elif self.is_last:
+            bg = "transparent"
+            border = "1px solid transparent"
+            color = tokens.text_primary
         elif self.is_hovered:
             bg = tokens.bg_surface_hover
-            border_left = "3px solid transparent"
-            text_color = tokens.text_primary
-            font_weight = "500"
-            btn_hover_bg = tokens.bg_surface_active
+            border = f"1px solid {tokens.border_subtle}"
+            color = tokens.text_primary
         else:
             bg = "transparent"
-            border_left = "3px solid transparent"
-            text_color = tokens.text_primary
-            font_weight = "normal"
-            btn_hover_bg = tokens.bg_surface_hover
+            border = "1px solid transparent"
+            color = tokens.text_secondary
 
+        weight = "700" if self.is_last else "500"
         self.setStyleSheet(f"""
-            QFrame#noteItemWidget {{
+            QFrame {{
                 background-color: {bg};
-                border-left: {border_left};
-                border-radius: 6px;
+                border: {border};
+                border-radius: 4px;
             }}
             QLabel {{
-                color: {text_color};
-                font-weight: {font_weight};
+                color: {color};
+                font-size: 11px;
+                font-weight: {weight};
                 background: transparent;
             }}
-            QToolButton#noteDeleteBtn {{
-                background-color: transparent;
-                border: 1px solid transparent;
-                border-radius: 4px;
-                padding: 0px;
-            }}
-            QToolButton#noteDeleteBtn:hover {{
-                background-color: {btn_hover_bg};
-                border: 1px solid {tokens.border_medium};
-            }}
         """)
-        self.lbl_icon.setPixmap(get_fa_icon("file", self.theme, 13).pixmap(13, 13))
-        self.btn_delete.setIcon(get_fa_icon("ellipsis_vertical", self.theme, 12))
-        if hasattr(self, "lbl_pin"):
-            self.lbl_pin.setPixmap(get_fa_icon("bookmark", self.theme, 12).pixmap(12, 12))
+        self.setCursor(Qt.CursorShape.PointingHandCursor if not self.is_last else Qt.CursorShape.ArrowCursor)
 
     def enterEvent(self, event):
-        self.is_hovered = True
-        self.btn_delete.setVisible(True)
-        self.update_style()
+        if not self.is_last:
+            self.is_hovered = True
+            self.update_style()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self.is_hovered = False
-        self.btn_delete.setVisible(False)
+        self.is_drop_target = False
         self.update_style()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self.selected.emit(self.note_id)
-        elif event.button() == Qt.MouseButton.RightButton:
-            self.context_menu_requested.emit(self.note_id, event.globalPosition().toPoint())
+            self.clicked.emit(self.folder_id)
         super().mousePressEvent(event)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat(MIME_TYPE_ITEM):
+            try:
+                data = json.loads(bytes(event.mimeData().data(MIME_TYPE_ITEM)).decode("utf-8"))
+                item_type = data.get("type")
+                item_id = data.get("id")
+                # Cannot drop folder into itself or if already in this folder
+                if item_type == "folder":
+                    if item_id == self.folder_id or storage.is_descendant_folder(item_id, self.folder_id):
+                        event.ignore()
+                        return
+                event.acceptProposedAction()
+                self.is_drop_target = True
+                self.update_style()
+                return
+            except Exception:
+                pass
+        event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self.is_drop_target = False
+        self.update_style()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        self.is_drop_target = False
+        self.update_style()
+        if event.mimeData().hasFormat(MIME_TYPE_ITEM):
+            try:
+                data = json.loads(bytes(event.mimeData().data(MIME_TYPE_ITEM)).decode("utf-8"))
+                item_type = data.get("type")
+                item_id = data.get("id")
+                if item_type == "note":
+                    storage.move_note(item_id, self.folder_id)
+                    event.acceptProposedAction()
+                    self.item_dropped.emit(self.folder_id)
+                elif item_type == "folder":
+                    if storage.move_folder(item_id, self.folder_id):
+                        event.acceptProposedAction()
+                        self.item_dropped.emit(self.folder_id)
+            except Exception:
+                event.ignore()
+
+
+class BreadcrumbBar(QFrame):
+    """Breadcrumb navigation path with instant back button and clickable/droppable segments."""
+
+    folder_navigated = pyqtSignal(object)  # folder_id
+    item_dropped = pyqtSignal()
+
+    def __init__(self, theme: str = "dark", parent=None):
+        super().__init__(parent)
+        self.theme = theme
+        self.current_folder_id: Optional[int] = None
+        self._init_ui()
+
+    def _init_ui(self):
+        self.layout = QHBoxLayout(self)
+        self.layout.setContentsMargins(4, 2, 4, 2)
+        self.layout.setSpacing(4)
+
+        self.segments_box = QHBoxLayout()
+        self.segments_box.setContentsMargins(0, 0, 0, 0)
+        self.segments_box.setSpacing(2)
+        self.layout.addLayout(self.segments_box)
+        self.layout.addStretch()
+
+        self.lbl_stats = QLabel("")
+        self.lbl_stats.setStyleSheet("font-size: 11px; background: transparent;")
+        self.layout.addWidget(self.lbl_stats)
+
+        self.apply_theme(self.theme)
+
+    def apply_theme(self, theme: str):
+        self.theme = theme
+        tokens = get_tokens(theme)
+        self.lbl_stats.setStyleSheet(f"font-size: 10px; color: {tokens.text_muted}; background: transparent;")
+        self.update_path(self.current_folder_id)
+
+    def update_path(self, folder_id: Optional[int], search_active: bool = False, search_query: str = ""):
+        self.current_folder_id = folder_id
+
+        # Clear existing breadcrumb items
+        while self.segments_box.count() > 0:
+            item = self.segments_box.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        tokens = get_tokens(self.theme)
+
+        if search_active:
+            seg = QLabel(f"Search: '{search_query}'")
+            seg.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {tokens.accent}; background: transparent;")
+            self.segments_box.addWidget(seg)
+            self.lbl_stats.setText("")
+            return
+
+        path = storage.get_folder_path(folder_id)
+
+        # Home Segment
+        is_home_last = (len(path) == 0)
+        home_seg = BreadcrumbSegment("Home", None, is_last=is_home_last, theme=self.theme)
+        home_seg.clicked.connect(self.folder_navigated.emit)
+        home_seg.item_dropped.connect(lambda _: self.item_dropped.emit())
+        self.segments_box.addWidget(home_seg)
+
+        for i, f in enumerate(path):
+            # Slash separator
+            sep = QLabel("/")
+            sep.setStyleSheet(f"font-size: 11px; font-weight: 500; color: {tokens.text_muted}; background: transparent; padding: 0 1px;")
+            self.segments_box.addWidget(sep)
+
+            is_last = (i == len(path) - 1)
+            seg = BreadcrumbSegment(f["name"], f["id"], is_last=is_last, theme=self.theme)
+            seg.clicked.connect(self.folder_navigated.emit)
+            seg.item_dropped.connect(lambda _: self.item_dropped.emit())
+            self.segments_box.addWidget(seg)
+
+        # Update item count summary
+        counts = storage.get_folder_item_count(folder_id)
+        parts = []
+        if counts["folders"] > 0:
+            parts.append(f"{counts['folders']} folder{'s' if counts['folders'] != 1 else ''}")
+        if counts["notes"] > 0:
+            parts.append(f"{counts['notes']} note{'s' if counts['notes'] != 1 else ''}")
+        self.lbl_stats.setText(" • ".join(parts) if parts else "Empty")
+
+
+class FileItemWidget(QFrame):
+    """Interactive row widget representing a folder or note with inline rename, distinct colors, and drag & drop."""
+
+    selected = pyqtSignal(str, int)          # item_type, item_id
+    open_requested = pyqtSignal(str, int)    # item_type, item_id
+    delete_requested = pyqtSignal(str, int, str)
+    duplicate_requested = pyqtSignal(str, int)
+    move_requested = pyqtSignal(str, int)
+    rename_committed = pyqtSignal(str, int, str)
+    item_moved = pyqtSignal()
+    pin_toggled = pyqtSignal(int, bool)
+
+    def __init__(
+        self,
+        item_type: str,            # "folder" or "note"
+        data: dict,
+        is_active: bool = False,
+        parent_folder_id: Optional[int] = None,
+        theme: str = "dark",
+        parent=None
+    ):
+        super().__init__(parent)
+        self.setObjectName("fileItemWidget")
+        self.item_type = item_type
+        self.data = data
+        self.item_id = data["id"]
+        self.is_active = is_active
+        self.parent_folder_id = parent_folder_id
+        self.theme = theme
+
+        self.is_hovered = False
+        self.is_drop_target = False
+        self.is_renaming = False
+        self.edit_rename: Optional[InlineRenameEdit] = None
+        self._drag_start_pos: Optional[QPoint] = None
+        self._click_timer: Optional[QTimer] = None
+
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+        if self.item_type == "folder":
+            self.setAcceptDrops(True)
+
+        self._init_ui()
+        self.update_style()
+
+    def get_title(self) -> str:
+        return self.data["name"] if self.item_type == "folder" else self.data["title"]
+
+    def _init_ui(self):
+        self.layout_row = QHBoxLayout(self)
+        self.layout_row.setContentsMargins(8, 4, 6, 4)
+        self.layout_row.setSpacing(8)
+
+        # Leading Icon (16x16)
+        self.lbl_icon = QLabel()
+        self.lbl_icon.setFixedSize(16, 16)
+        self.lbl_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_icon.setStyleSheet("background: transparent;")
+        self.layout_row.addWidget(self.lbl_icon)
+
+        # Main Info Box (Title + Subtitle)
+        self.info_box = QVBoxLayout()
+        self.info_box.setContentsMargins(0, 0, 0, 0)
+        self.info_box.setSpacing(1)
+
+        self.lbl_title = ElidedLabel(self.get_title())
+        self.lbl_title.setStyleSheet("background: transparent; border: none; font-size: 12px; font-weight: 500;")
+        self.lbl_title.double_clicked.connect(self.start_rename)
+        self.info_box.addWidget(self.lbl_title)
+
+        # Subtitle (item count for folder, relative date for note)
+        subtitle_text = ""
+        if self.item_type == "folder":
+            counts = storage.get_folder_item_count(self.item_id)
+            subtitle_text = f"{counts['total']} items" if counts['total'] > 0 else "Empty folder"
+        else:
+            rel = format_relative_time(self.data.get("updated_at", ""))
+            subtitle_text = rel if rel else "Just now"
+
+        self.lbl_sub = QLabel(subtitle_text)
+        self.lbl_sub.setStyleSheet("background: transparent; border: none; font-size: 10px;")
+        self.info_box.addWidget(self.lbl_sub)
+
+        self.layout_row.addLayout(self.info_box, 1)
+
+        # Pin Icon (if note is pinned)
+        if self.item_type == "note" and self.data.get("is_pinned"):
+            self.lbl_pin = QLabel()
+            self.lbl_pin.setFixedSize(14, 14)
+            self.lbl_pin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.lbl_pin.setStyleSheet("background: transparent;")
+            self.lbl_pin.setToolTip("Pinned Note")
+            self.layout_row.addWidget(self.lbl_pin)
+
+        # ⋯ Options Button (24x24)
+        self.btn_more = QToolButton()
+        self.btn_more.setFixedSize(24, 24)
+        self.btn_more.setToolTip("More Options")
+        self.btn_more.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_more.setVisible(False)
+        self.btn_more.clicked.connect(self._show_options_menu)
+        self.layout_row.addWidget(self.btn_more)
+
+    def set_active(self, active: bool):
+        self.is_active = active
+        self.update_style()
+
+    def update_style(self):
+        tokens = get_tokens(self.theme)
+
+        if self.is_drop_target:
+            bg = tokens.accent_subtle
+            border = f"2px dashed {tokens.accent}"
+            border_left = border
+        elif self.is_active:
+            bg = tokens.accent_subtle
+            border = f"1px solid {tokens.accent_border}"
+            border_left = f"3.5px solid {tokens.accent}"
+        elif self.is_hovered:
+            bg = tokens.bg_surface_hover
+            border = f"1px solid {tokens.border_medium}"
+            border_left = border
+        else:
+            bg = "transparent"
+            border = "1px solid transparent"
+            border_left = border
+
+        self.setStyleSheet(f"""
+            QFrame#fileItemWidget {{
+                background-color: {bg};
+                border: {border};
+                border-left: {border_left};
+                border-radius: {UI.RADIUS_MD}px;
+            }}
+            QToolButton {{
+                background-color: transparent;
+                border: 1px solid transparent;
+                border-radius: 4px;
+                padding: 0px;
+            }}
+            QToolButton:hover {{
+                background-color: {tokens.bg_surface_active};
+                border: 1px solid {tokens.border_medium};
+            }}
+        """)
+
+        # Icon colors from design tokens
+        icon_size = 15
+        if self.item_type == "folder":
+            self.lbl_icon.setPixmap(get_fa_icon("folder", self.theme, icon_size, custom_color=tokens.folder_icon).pixmap(icon_size, icon_size))
+        else:
+            note_color = tokens.note_active_icon if self.is_active else tokens.note_icon
+            self.lbl_icon.setPixmap(get_fa_icon("file", self.theme, icon_size, custom_color=note_color).pixmap(icon_size, icon_size))
+
+        if hasattr(self, "lbl_pin"):
+            self.lbl_pin.setPixmap(get_fa_icon("bookmark", self.theme, 11, custom_color=tokens.pin_icon).pixmap(11, 11))
+
+        self.btn_more.setIcon(get_fa_icon("ellipsis_vertical", self.theme, 12, custom_color=tokens.text_muted))
+
+        if self.is_active:
+            title_color = tokens.action_primary_bg
+            title_weight = "600"
+            sub_color = tokens.text_secondary
+        else:
+            title_color = tokens.text_primary
+            title_weight = "500"
+            sub_color = tokens.text_muted
+
+        self.lbl_title.setStyleSheet(f"background: transparent; border: none; font-size: 12px; color: {title_color}; font-weight: {title_weight};")
+        self.lbl_sub.setStyleSheet(f"background: transparent; border: none; font-size: 10px; color: {sub_color};")
+
+    def enterEvent(self, event):
+        self.is_hovered = True
+        if not self.is_renaming:
+            self.btn_more.setVisible(True)
+        self.update_style()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.is_hovered = False
+        self.btn_more.setVisible(False)
+        self.update_style()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_start_pos = event.pos()
+            self.selected.emit(self.item_type, self.item_id)
+        elif event.button() == Qt.MouseButton.RightButton:
+            self._show_options_menu(event.globalPosition().toPoint())
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._click_timer and self._click_timer.isActive():
+                self._click_timer.stop()
+            self.start_rename()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and not self.is_renaming:
+            if self.item_type == "folder":
+                # Start short 220ms timer so double-click can cleanly rename without navigating away
+                if not hasattr(self, "_click_timer") or self._click_timer is None:
+                    self._click_timer = QTimer(self)
+                    self._click_timer.setSingleShot(True)
+                    self._click_timer.timeout.connect(self._on_single_click_timeout)
+                self._click_timer.start(220)
+            else:
+                self.open_requested.emit(self.item_type, self.item_id)
+        super().mouseReleaseEvent(event)
+
+    def _on_single_click_timeout(self):
+        if not self.is_renaming:
+            self.open_requested.emit(self.item_type, self.item_id)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_F2:
+            self.start_rename()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if not (event.buttons() & Qt.MouseButton.LeftButton) or not self._drag_start_pos or self.is_renaming:
+            return
+        if (event.pos() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
+            return
+
+        # Start Drag & Drop
+        drag = QDrag(self)
+        mime_data = QMimeData()
+        payload = json.dumps({"type": self.item_type, "id": self.item_id})
+        mime_data.setData(MIME_TYPE_ITEM, payload.encode("utf-8"))
+        drag.setMimeData(mime_data)
+
+        # Render preview pixmap
+        pixmap = QPixmap(self.size())
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setOpacity(0.8)
+        self.render(painter)
+        painter.end()
+
+        drag.setPixmap(pixmap)
+        drag.setHotSpot(event.pos())
+        drag.exec(Qt.DropAction.MoveAction)
+
+    def dragEnterEvent(self, event):
+        if self.item_type != "folder" or not event.mimeData().hasFormat(MIME_TYPE_ITEM):
+            event.ignore()
+            return
+        try:
+            data = json.loads(bytes(event.mimeData().data(MIME_TYPE_ITEM)).decode("utf-8"))
+            drag_type = data.get("type")
+            drag_id = data.get("id")
+
+            # Cannot drop folder into itself or its descendants
+            if drag_type == "folder":
+                if drag_id == self.item_id or storage.is_descendant_folder(drag_id, self.item_id):
+                    event.ignore()
+                    return
+
+            event.acceptProposedAction()
+            self.is_drop_target = True
+            self.update_style()
+        except Exception:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self.is_drop_target = False
+        self.update_style()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        self.is_drop_target = False
+        self.update_style()
+        if not event.mimeData().hasFormat(MIME_TYPE_ITEM):
+            return
+        try:
+            data = json.loads(bytes(event.mimeData().data(MIME_TYPE_ITEM)).decode("utf-8"))
+            drag_type = data.get("type")
+            drag_id = data.get("id")
+
+            if drag_type == "note":
+                storage.move_note(drag_id, self.item_id)
+                event.acceptProposedAction()
+                self.item_moved.emit()
+            elif drag_type == "folder":
+                if storage.move_folder(drag_id, self.item_id):
+                    event.acceptProposedAction()
+                    self.item_moved.emit()
+        except Exception:
+            event.ignore()
+
+    def start_rename(self):
+        """Replaces label with inline QLineEdit for inline rename."""
+        if self.is_renaming:
+            return
+        if hasattr(self, "_click_timer") and self._click_timer and self._click_timer.isActive():
+            self._click_timer.stop()
+
+        self.is_renaming = True
+        self.lbl_title.setVisible(False)
+        self.btn_more.setVisible(False)
+
+        self.edit_rename = InlineRenameEdit(self.get_title(), self.theme, self)
+        self.edit_rename.committed.connect(self._on_rename_commit)
+        self.edit_rename.cancelled.connect(self._on_rename_cancel)
+        self.info_box.insertWidget(0, self.edit_rename)
+        self.edit_rename.setFocus()
+        QTimer.singleShot(0, self.edit_rename.selectAll)
+
+    def _on_rename_commit(self, new_name: str):
+        if not self.is_renaming:
+            return
+
+        new_name = new_name.strip()
+        current_name = self.get_title()
+
+        if not new_name:
+            QToolTip.showText(
+                self.mapToGlobal(QPoint(0, self.height())),
+                "Name cannot be empty.",
+                self
+            )
+            if hasattr(self, "edit_rename") and self.edit_rename:
+                self.edit_rename.selectAll()
+                self.edit_rename.setFocus()
+                self.edit_rename._is_finishing = False
+            return
+
+        if new_name == current_name:
+            self._on_rename_cancel()
+            return
+
+        # Check duplicate name in same parent
+        if self.item_type == "folder":
+            if storage.folder_name_exists(new_name, parent_id=self.parent_folder_id, exclude_id=self.item_id):
+                QToolTip.showText(
+                    self.mapToGlobal(QPoint(0, self.height())),
+                    f"A folder named '{new_name}' already exists in this folder.",
+                    self
+                )
+                if hasattr(self, "edit_rename") and self.edit_rename:
+                    self.edit_rename.selectAll()
+                    self.edit_rename.setFocus()
+                    self.edit_rename._is_finishing = False
+                return
+            storage.rename_folder(self.item_id, new_name)
+            self.data["name"] = new_name
+        else:
+            if storage.note_title_exists(new_name, folder_id=self.parent_folder_id, exclude_id=self.item_id):
+                QToolTip.showText(
+                    self.mapToGlobal(QPoint(0, self.height())),
+                    f"A note named '{new_name}' already exists in this folder.",
+                    self
+                )
+                if hasattr(self, "edit_rename") and self.edit_rename:
+                    self.edit_rename.selectAll()
+                    self.edit_rename.setFocus()
+                    self.edit_rename._is_finishing = False
+                return
+            storage.update_note(self.item_id, title=new_name)
+            self.data["title"] = new_name
+
+        self._on_rename_cancel()
+        self.lbl_title.set_full_text(new_name)
+        self.rename_committed.emit(self.item_type, self.item_id, new_name)
+
+    def _on_rename_cancel(self):
+        if hasattr(self, "edit_rename") and self.edit_rename is not None:
+            self.edit_rename.deleteLater()
+            self.info_box.removeWidget(self.edit_rename)
+            self.edit_rename = None
+        self.is_renaming = False
+        self.lbl_title.setVisible(True)
+        if self.is_hovered:
+            self.btn_more.setVisible(True)
+
+    def _show_options_menu(self, global_pos: Optional[QPoint] = None):
+        menu = QMenu(self)
+        theme = self.theme
+        tokens = get_tokens(theme)
+
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: {tokens.bg_surface_elevated};
+                color: {tokens.text_primary};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 6px;
+                padding: 4px;
+            }}
+            QMenu::item {{
+                padding: 6px 22px 6px 8px;
+                border-radius: 4px;
+                font-size: 12px;
+            }}
+            QMenu::item:selected {{
+                background-color: {tokens.bg_surface_hover};
+                color: {tokens.text_primary};
+            }}
+            QMenu::separator {{
+                height: 1px;
+                background-color: {tokens.border_subtle};
+                margin: 4px 6px;
+            }}
+        """)
+
+        act_icon = get_fa_icon("folder_open" if self.item_type == "folder" else "file", theme, 13, custom_color=tokens.folder_icon if self.item_type == "folder" else tokens.note_icon)
+        act_open = menu.addAction(act_icon, "Open")
+        act_rename = menu.addAction(get_fa_icon("pen", theme, 13, custom_color=tokens.accent), "Rename (F2)")
+        act_duplicate = menu.addAction(get_fa_icon("copy", theme, 13), "Duplicate")
+        act_move = menu.addAction(get_fa_icon("arrow_turn_right", theme, 13), "Move to...")
+
+        act_pin = None
+        if self.item_type == "note":
+            is_pinned = bool(self.data.get("is_pinned", 0))
+            act_pin = menu.addAction(get_fa_icon("bookmark", theme, 13, custom_color=tokens.pin_icon), "Unpin Note" if is_pinned else "Pin to Top")
+
+        menu.addSeparator()
+        act_delete = menu.addAction(get_fa_icon("trash", theme, 13, custom_color=tokens.danger), f"Delete {'Folder' if self.item_type == 'folder' else 'Note'}")
+
+        pos = global_pos if isinstance(global_pos, QPoint) else self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height()))
+        action = menu.exec(pos)
+
+        if not self.is_hovered:
+            self.btn_more.setVisible(False)
+
+        if action == act_open:
+            self.open_requested.emit(self.item_type, self.item_id)
+        elif action == act_rename:
+            QTimer.singleShot(30, self.start_rename)
+        elif action == act_duplicate:
+            self.duplicate_requested.emit(self.item_type, self.item_id)
+        elif action == act_move:
+            self.move_requested.emit(self.item_type, self.item_id)
+        elif action == act_pin:
+            is_pinned = bool(self.data.get("is_pinned", 0))
+            self.pin_toggled.emit(self.item_id, not is_pinned)
+        elif action == act_delete:
+            self.delete_requested.emit(self.item_type, self.item_id, self.get_title())
+
+
+class _NotesListProxy:
+    """Compatibility proxy for main_window.py checking sidebar.notes_list.count()."""
+
+    def __init__(self, sidebar):
+        self._sidebar = sidebar
+
+    def count(self) -> int:
+        return len(self._sidebar.get_visible_notes())
 
 
 class NotesSidebar(QFrame):
-    """Sidebar navigation for folders, note lists, search, and document management."""
+    """Modern productivity-focused File Management Sidebar with breadcrumbs, inline rename, and grid/list views."""
 
-    note_selected = pyqtSignal(int)      # note_id
+    note_selected = pyqtSignal(int)
     note_created = pyqtSignal()
     note_deleted = pyqtSignal(int)
     note_renamed = pyqtSignal(int, str)
@@ -188,228 +956,385 @@ class NotesSidebar(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("sidebarFrame")
-        self.setMinimumWidth(240)
-        self.setMaximumWidth(380)
+        self.setMinimumWidth(260)
+        self.setMaximumWidth(400)
+
         self.current_folder_id: Optional[int] = None
         self.current_note_id: Optional[int] = None
+        self.selected_item: Optional[tuple] = None  # (item_type, item_id)
         self._current_theme: str = config.get("theme", "dark")
+        self.sort_by: str = config.get("sidebar_sort_by", "updated_desc")
+
+        self.notes_list = _NotesListProxy(self)
         self._init_ui()
-        self.apply_theme_icons(self._current_theme)
+        self.apply_theme(self._current_theme)
+        self.refresh_items()
 
     def _init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 16, 12, 16)
-        layout.setSpacing(12)
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(10, 12, 10, 12)
+        main_layout.setSpacing(8)
 
-        # Header Title with Collapse Button
-        title_box = QHBoxLayout()
-        title_box.setSpacing(8)
+        # 1. Header Bar: Logo + Skynotes + Collapse
+        header = QHBoxLayout()
+        header.setSpacing(6)
 
         self.lbl_logo = QLabel()
         self.lbl_logo.setFixedSize(16, 16)
         self.lbl_logo.setStyleSheet("background: transparent;")
-        title_box.addWidget(self.lbl_logo)
+        header.addWidget(self.lbl_logo)
 
         self.lbl_app = QLabel("Skynotes")
         self.lbl_app.setStyleSheet("font-size: 15px; font-weight: 700; background: transparent;")
-        title_box.addWidget(self.lbl_app)
-        title_box.addStretch()
+        header.addWidget(self.lbl_app)
+        header.addStretch()
 
-        self.btn_collapse = QPushButton()
+        self.btn_collapse = QToolButton()
         self.btn_collapse.setFixedSize(26, 26)
-        self.btn_collapse.setToolTip("Collapse Notes Sidebar (Ctrl+Shift+S)")
+        self.btn_collapse.setToolTip("Collapse Sidebar (Ctrl+Shift+S)")
         self.btn_collapse.clicked.connect(self.collapse_requested.emit)
-        title_box.addWidget(self.btn_collapse)
+        header.addWidget(self.btn_collapse)
+        main_layout.addLayout(header)
 
-        layout.addLayout(title_box)
-
-        # Search Bar
+        # 2. Search Bar
         self.search_bar = QLineEdit()
-        self.search_bar.setPlaceholderText("Search notes...")
+        self.search_bar.setPlaceholderText("Search files & folders...")
+        self.search_bar.setClearButtonEnabled(True)
         self.search_bar.textChanged.connect(self._on_search_changed)
-        layout.addWidget(self.search_bar)
+        main_layout.addWidget(self.search_bar)
 
-        # Top Buttons: "New Note", "New Folder"
-        btn_box = QHBoxLayout()
-        self.btn_new_note = QPushButton(" New Note")
-        self.btn_new_note.setObjectName("primaryButton")
-        self.btn_new_note.clicked.connect(self._create_new_note)
-        btn_box.addWidget(self.btn_new_note)
+        # 3. Minimal Action Toolbar
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(4)
 
-        self.btn_new_folder = QPushButton()
-        self.btn_new_folder.setToolTip("New Folder")
-        self.btn_new_folder.setFixedSize(30, 30)
-        self.btn_new_folder.clicked.connect(self._create_new_folder)
-        btn_box.addWidget(self.btn_new_folder)
-        layout.addLayout(btn_box)
+        # "New" Button with Dropdown Menu (single plus icon, no dropdown arrow)
+        self.btn_new = QPushButton("New")
+        self.btn_new.setObjectName("primaryButton")
+        self.btn_new.setFixedHeight(UI.BUTTON_HEIGHT)
+        self.btn_new.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        # Folders List / Selector
-        self.lbl_folders = QLabel("FOLDERS")
-        layout.addWidget(self.lbl_folders)
+        self.menu_new = QMenu(self)
+        self.action_new_note = self.menu_new.addAction("New Note")
+        self.action_new_note.setShortcut(QKeySequence("Ctrl+N"))
+        self.action_new_note.triggered.connect(self._create_new_note)
 
-        self.folder_tree = QTreeWidget()
-        self.folder_tree.setHeaderHidden(True)
-        self.folder_tree.setFixedHeight(120)
-        self.folder_tree.itemClicked.connect(self._on_folder_selected)
-        layout.addWidget(self.folder_tree)
+        self.action_new_folder = self.menu_new.addAction("New Folder")
+        self.action_new_folder.triggered.connect(self._create_new_folder)
+        self.btn_new.setMenu(self.menu_new)
+        toolbar.addWidget(self.btn_new)
+        main_layout.addLayout(toolbar)
 
-        # Notes Section Header
-        self.lbl_notes = QLabel("NOTES")
-        layout.addWidget(self.lbl_notes)
+        # 4. Breadcrumb Bar
+        self.breadcrumb_bar = BreadcrumbBar(self._current_theme, self)
+        self.breadcrumb_bar.folder_navigated.connect(self.navigate_to_folder)
+        self.breadcrumb_bar.item_dropped.connect(self.refresh_items)
+        main_layout.addWidget(self.breadcrumb_bar)
 
-        # Notes List Widget
-        self.notes_list = QListWidget()
-        self.notes_list.setObjectName("notesList")
-        self.notes_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.notes_list.customContextMenuRequested.connect(self._show_note_context_menu)
-        self.notes_list.currentItemChanged.connect(self._on_current_item_changed)
-        layout.addWidget(self.notes_list)
+        # 5. Scroll Area for Items
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setObjectName("sidebarScrollArea")
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setStyleSheet("background: transparent; border: none;")
+        self.scroll_area.viewport().setStyleSheet("background: transparent;")
 
-    def apply_theme_icons(self, theme: str = None):
-        """Refreshes sidebar buttons, folders, labels, and note items with theme-aware Font Awesome icons and tokens."""
-        if theme is None:
-            theme = config.get("theme", "dark")
+        self.items_container = QWidget()
+        self.items_container.setObjectName("sidebarItemsContainer")
+        self.items_container.setStyleSheet("background: transparent;")
+        self.scroll_area.setWidget(self.items_container)
+        main_layout.addWidget(self.scroll_area, 1)
+
+    def apply_theme(self, theme: str):
         self._current_theme = theme
         tokens = get_tokens(theme)
 
-        self.lbl_logo.setPixmap(get_fa_icon("file", theme, 16).pixmap(16, 16))
+        self.lbl_logo.setPixmap(get_fa_icon("file", theme, 16, custom_color=tokens.accent).pixmap(16, 16))
         self.lbl_app.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {tokens.accent}; background: transparent;")
-        self.lbl_folders.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {tokens.text_muted}; margin-top: 6px; letter-spacing: 0.5px; background: transparent;")
-        self.lbl_notes.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {tokens.text_muted}; margin-top: 6px; letter-spacing: 0.5px; background: transparent;")
-
         self.btn_collapse.setIcon(get_fa_icon("chevron_left", theme, 12))
-        self.btn_collapse.setIconSize(QSize(12, 12))
-        self.btn_new_note.setIcon(get_fa_icon("plus", theme, 16, custom_color="#ffffff"))
-        self.btn_new_note.setIconSize(QSize(16, 16))
-        self.btn_new_folder.setIcon(get_fa_icon("folder", theme, 16))
-        self.btn_new_folder.setIconSize(QSize(16, 16))
+        self.btn_collapse.setStyleSheet(f"""
+            QToolButton {{
+                background: transparent;
+                border: 1px solid transparent;
+                border-radius: 4px;
+            }}
+            QToolButton:hover {{
+                background-color: {tokens.bg_surface_hover};
+                border: 1px solid {tokens.border_medium};
+            }}
+        """)
 
+        self.btn_new.setIcon(get_fa_icon("plus", theme, 13, custom_color=tokens.action_primary_text))
+        self.btn_new.setStyleSheet(f"""
+            QPushButton#primaryButton {{
+                background-color: {tokens.action_primary_bg};
+                color: {tokens.action_primary_text};
+                border: 1px solid {tokens.action_primary_border};
+                font-weight: 600;
+                font-size: 13px;
+                border-radius: {UI.RADIUS_MD}px;
+                padding: 5px 14px;
+            }}
+            QPushButton#primaryButton:hover {{
+                background-color: {tokens.action_primary_hover};
+                border-color: {tokens.action_primary_border};
+            }}
+            QPushButton#primaryButton:pressed {{
+                background-color: {tokens.action_primary_pressed};
+            }}
+            QPushButton#primaryButton::menu-indicator {{
+                image: none;
+                width: 0px;
+                height: 0px;
+                margin: 0px;
+                padding: 0px;
+            }}
+        """)
+        self.action_new_note.setIcon(get_fa_icon("file", theme, 13, custom_color=tokens.note_icon))
+        self.action_new_folder.setIcon(get_fa_icon("folder_plus", theme, 13, custom_color=tokens.folder_icon))
+
+        self.menu_new.setStyleSheet(f"""
+            QMenu {{
+                background-color: {tokens.bg_surface_elevated};
+                color: {tokens.text_primary};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 6px;
+                padding: 4px;
+            }}
+            QMenu::item {{
+                padding: 6px 20px 6px 8px;
+                border-radius: 4px;
+                font-size: 12px;
+            }}
+            QMenu::item:selected {{
+                background-color: {tokens.bg_surface_hover};
+                color: {tokens.text_primary};
+            }}
+        """)
+
+        # Leading search icon
         if not hasattr(self, "search_action"):
             self.search_action = self.search_bar.addAction(
-                get_fa_icon("search", theme, 14),
+                get_fa_icon("search", theme, 13, custom_color=tokens.text_muted),
                 QLineEdit.ActionPosition.LeadingPosition
             )
         else:
-            self.search_action.setIcon(get_fa_icon("search", theme, 14))
+            self.search_action.setIcon(get_fa_icon("search", theme, 13, custom_color=tokens.text_muted))
 
-        self.refresh_folders()
-        for i in range(self.notes_list.count()):
-            item = self.notes_list.item(i)
-            widget = self.notes_list.itemWidget(item)
-            if widget and hasattr(widget, "set_theme"):
-                widget.set_theme(theme)
+        self.search_bar.setStyleSheet(f"""
+            QLineEdit {{
+                background-color: {tokens.bg_input};
+                color: {tokens.text_primary};
+                border: 1px solid {tokens.border_input};
+                border-radius: {UI.RADIUS_MD}px;
+                padding: 5px 8px 5px 26px;
+                font-size: 12px;
+            }}
+            QLineEdit:focus {{
+                border: 1.5px solid {tokens.border_focus};
+            }}
+        """)
 
-    def apply_theme(self, theme: str):
-        self.apply_theme_icons(theme)
+        self.scroll_area.setStyleSheet("background: transparent; border: none;")
+        self.scroll_area.viewport().setStyleSheet("background: transparent;")
+        self.items_container.setStyleSheet("background: transparent;")
+        self.breadcrumb_bar.apply_theme(theme)
+        self.refresh_items()
 
-    def refresh_folders(self):
-        theme = getattr(self, "_current_theme", config.get("theme", "dark"))
-        selected_folder_id = self.current_folder_id
-        self.folder_tree.clear()
-        
-        # Add "All Notes" root item
-        all_item = QTreeWidgetItem(["All Notes"])
-        all_item.setIcon(0, get_fa_icon("folder_open", theme, 14))
-        all_item.setData(0, Qt.ItemDataRole.UserRole, None)
-        self.folder_tree.addTopLevelItem(all_item)
-
-        folders = storage.get_folders()
-        by_parent = {}
-        for folder in folders:
-            by_parent.setdefault(folder["parent_id"], []).append(folder)
-
-        selected_item = all_item if selected_folder_id is None else None
-
-        def add_children(parent_item, parent_id):
-            nonlocal selected_item
-            for folder in by_parent.get(parent_id, []):
-                item = QTreeWidgetItem([folder["name"]])
-                item.setIcon(0, get_fa_icon("folder", theme, 14))
-                item.setData(0, Qt.ItemDataRole.UserRole, folder["id"])
-                parent_item.addChild(item) if parent_item else self.folder_tree.addTopLevelItem(item)
-                if folder["id"] == selected_folder_id:
-                    selected_item = item
-                add_children(item, folder["id"])
-
-        add_children(None, None)
-        if selected_item is None:
-            selected_item = all_item
-            self.current_folder_id = None
-        self.folder_tree.setCurrentItem(selected_item)
+    def navigate_to_folder(self, folder_id: Optional[int]):
+        self.current_folder_id = folder_id
+        if self.search_bar.text():
+            self.search_bar.blockSignals(True)
+            self.search_bar.clear()
+            self.search_bar.blockSignals(False)
+        self.refresh_items()
 
     def refresh_notes(self):
-        theme = getattr(self, "_current_theme", config.get("theme", "dark"))
-        self.notes_list.clear()
+        """Standard method called by main_window.py to reload view."""
+        self.refresh_items()
+
+    def refresh_items(self):
+        """Loads subfolders and notes for the current folder and renders the list view."""
         query = self.search_bar.text().strip()
-        notes = storage.get_notes(folder_id=self.current_folder_id, search_query=query if query else None)
+        search_active = bool(query)
 
-        for n in notes:
-            item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole, n["id"])
-            item.setSizeHint(QSize(200, 36))
-            self.notes_list.addItem(item)
+        # Update breadcrumbs
+        self.breadcrumb_bar.update_path(self.current_folder_id, search_active, query)
 
-            widget = NoteItemWidget(
-                note_id=n["id"],
-                title=n["title"],
-                is_pinned=bool(n["is_pinned"]),
-                is_active=(n["id"] == self.current_note_id),
-                theme=theme,
-                parent=self.notes_list
-            )
-            widget.selected.connect(self._on_note_selected_id)
-            widget.delete_requested.connect(self._confirm_and_delete_note)
-            widget.context_menu_requested.connect(self._show_note_context_menu_for_id)
-            self.notes_list.setItemWidget(item, widget)
+        # Fetch subfolders and notes
+        if search_active:
+            folders = storage.get_folders(search_query=query, sort_by=self.sort_by)
+            notes = storage.get_notes(search_query=query, sort_by=self.sort_by)
+        else:
+            folders = storage.get_folders(parent_id=self.current_folder_id, sort_by=self.sort_by)
+            notes = storage.get_notes(folder_id=self.current_folder_id, sort_by=self.sort_by)
 
-            if n["id"] == self.current_note_id:
-                self.notes_list.setCurrentItem(item)
+        self._visible_notes = notes
 
-    def _on_note_selected_id(self, note_id: int):
-        self.current_note_id = note_id
-        self._sync_active_note_item()
-        self.note_selected.emit(note_id)
+        # Re-create layout on items_container
+        old_layout = self.items_container.layout()
+        if old_layout:
+            while old_layout.count() > 0:
+                item = old_layout.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+            QWidget().setLayout(old_layout)
 
-    def _on_current_item_changed(self, current: QListWidgetItem, previous: QListWidgetItem):
-        if not current:
+        if len(folders) == 0 and len(notes) == 0:
+            self._render_empty_state()
             return
-        note_id = current.data(Qt.ItemDataRole.UserRole)
-        if note_id and note_id != self.current_note_id:
-            self.current_note_id = note_id
+
+        self._render_list_view(folders, notes)
+
+    def _render_empty_state(self):
+        layout = QVBoxLayout(self.items_container)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.setContentsMargins(16, 40, 16, 40)
+        layout.setSpacing(10)
+
+        tokens = get_tokens(self._current_theme)
+        icon_lbl = QLabel()
+        icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_lbl.setPixmap(get_fa_icon("folder_open", self._current_theme, 36, custom_color=tokens.folder_icon).pixmap(36, 36))
+        icon_lbl.setStyleSheet("background: transparent;")
+        layout.addWidget(icon_lbl)
+        title_lbl = QLabel("Folder is empty")
+        title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {tokens.text_secondary}; background: transparent;")
+        layout.addWidget(title_lbl)
+
+        sub_lbl = QLabel("Use '+ New' above to create a note or folder.")
+        sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sub_lbl.setStyleSheet(f"font-size: 11px; color: {tokens.text_muted}; background: transparent;")
+        layout.addWidget(sub_lbl)
+
+    def _render_list_view(self, folders: list, notes: list):
+        layout = QVBoxLayout(self.items_container)
+        layout.setContentsMargins(2, 4, 2, 8)
+        layout.setSpacing(3)
+
+        tokens = get_tokens(self._current_theme)
+
+        # 1. Folders Section
+        if folders:
+            lbl_f_sec = QLabel(f"FOLDERS ({len(folders)})")
+            lbl_f_sec.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {tokens.text_muted}; margin: 6px 8px 3px 8px; letter-spacing: 0.6px; background: transparent;")
+            layout.addWidget(lbl_f_sec)
+
+            for f in folders:
+                w = FileItemWidget(
+                    item_type="folder",
+                    data=f,
+                    parent_folder_id=self.current_folder_id,
+                    theme=self._current_theme,
+                    parent=self.items_container
+                )
+                self._connect_item_signals(w)
+                layout.addWidget(w)
+
+        # 2. Notes Section
+        if notes:
+            lbl_n_sec = QLabel(f"NOTES ({len(notes)})")
+            lbl_n_sec.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {tokens.text_muted}; margin: 10px 8px 3px 8px; letter-spacing: 0.6px; background: transparent;")
+            layout.addWidget(lbl_n_sec)
+
+            for n in notes:
+                w = FileItemWidget(
+                    item_type="note",
+                    data=n,
+                    is_active=(n["id"] == self.current_note_id),
+                    parent_folder_id=self.current_folder_id,
+                    theme=self._current_theme,
+                    parent=self.items_container
+                )
+                self._connect_item_signals(w)
+                layout.addWidget(w)
+
+        layout.addStretch()
+
+    def _connect_item_signals(self, widget: FileItemWidget):
+        widget.selected.connect(self._on_item_selected)
+        widget.open_requested.connect(self._on_item_open_requested)
+        widget.delete_requested.connect(self._confirm_and_delete)
+        widget.duplicate_requested.connect(self._on_duplicate_item)
+        widget.move_requested.connect(self._on_move_item)
+        widget.rename_committed.connect(self._on_rename_committed)
+        widget.item_moved.connect(self.refresh_items)
+        widget.pin_toggled.connect(self._on_pin_toggled)
+
+    def _on_item_selected(self, item_type: str, item_id: int):
+        self.selected_item = (item_type, item_id)
+        if item_type == "note":
+            self.current_note_id = item_id
             self._sync_active_note_item()
-            self.note_selected.emit(note_id)
+            self.note_selected.emit(item_id)
+
+    def _on_item_open_requested(self, item_type: str, item_id: int):
+        if item_type == "folder":
+            self.navigate_to_folder(item_id)
+        else:
+            self.current_note_id = item_id
+            self._sync_active_note_item()
+            self.note_selected.emit(item_id)
 
     def _sync_active_note_item(self):
-        for i in range(self.notes_list.count()):
-            item = self.notes_list.item(i)
-            nid = item.data(Qt.ItemDataRole.UserRole)
-            is_active = (nid == self.current_note_id)
-            if is_active:
-                self.notes_list.blockSignals(True)
-                self.notes_list.setCurrentItem(item)
-                self.notes_list.blockSignals(False)
-            widget = self.notes_list.itemWidget(item)
-            if widget and hasattr(widget, "set_active"):
-                widget.set_active(is_active)
+        container = self.items_container
+        for child in container.findChildren(FileItemWidget):
+            if child.item_type == "note":
+                child.set_active(child.item_id == self.current_note_id)
 
-    def _confirm_and_delete_note(self, note_id: int, title: str):
+    def _confirm_and_delete(self, item_type: str, item_id: int, title: str):
+        msg = f"Are you sure you want to delete the {item_type} '{title}'?"
+        if item_type == "folder":
+            msg += "\n\nAll notes and subfolders inside it will also be deleted."
+
         confirm = QMessageBox.question(
-            self, "Delete Note",
-            f"Are you sure you want to delete '{title}'?",
+            self, f"Delete {item_type.capitalize()}",
+            msg,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         if confirm == QMessageBox.StandardButton.Yes:
-            storage.delete_note(note_id)
-            self.refresh_notes()
-            self.note_deleted.emit(note_id)
+            if item_type == "folder":
+                storage.delete_folder(item_id)
+                self.refresh_items()
+            else:
+                storage.delete_note(item_id)
+                self.refresh_items()
+                self.note_deleted.emit(item_id)
+
+    def _on_duplicate_item(self, item_type: str, item_id: int):
+        if item_type == "folder":
+            storage.duplicate_folder(item_id)
+        else:
+            storage.duplicate_note(item_id)
+        self.refresh_items()
+
+    def _on_move_item(self, item_type: str, item_id: int):
+        dialog = MoveItemDialog(item_type, item_id, self.current_folder_id, self._current_theme, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            target_id = dialog.selected_target_id
+            if item_type == "note":
+                storage.move_note(item_id, target_id)
+            else:
+                storage.move_folder(item_id, target_id)
+            self.refresh_items()
+
+    def _on_rename_committed(self, item_type: str, item_id: int, new_title: str):
+        if item_type == "note":
+            self.note_renamed.emit(item_id, new_title)
+            for n in getattr(self, "_visible_notes", []):
+                if n.get("id") == item_id:
+                    n["title"] = new_title
+                    break
+        elif item_type == "folder":
+            self.breadcrumb_bar.update_path(self.current_folder_id)
+
+    def _on_pin_toggled(self, note_id: int, is_pinned: bool):
+        storage.update_note(note_id, is_pinned=1 if is_pinned else 0)
+        self.refresh_items()
 
     def _on_search_changed(self, text: str):
-        self.refresh_notes()
-
-    def _on_folder_selected(self, item: QTreeWidgetItem, column: int):
-        folder_id = item.data(0, Qt.ItemDataRole.UserRole)
-        self.current_folder_id = folder_id
-        self.refresh_notes()
+        self.refresh_items()
 
     def _create_new_note(self):
         note_id = storage.create_note(
@@ -419,63 +1344,67 @@ class NotesSidebar(QFrame):
             content_plain=""
         )
         self.current_note_id = note_id
-        self.refresh_notes()
+        self.refresh_items()
         self.note_selected.emit(note_id)
         self.note_created.emit()
 
+        # Trigger inline rename on the newly created note widget
+        QTimer.singleShot(100, lambda: self._trigger_rename_for_item("note", note_id))
+
     def _create_new_folder(self):
-        name, ok = QInputDialog.getText(self, "New Folder", "Folder name:")
-        if ok and name.strip():
-            new_folder_id = storage.create_folder(name.strip(), parent_id=self.current_folder_id)
-            self.current_folder_id = new_folder_id
-            self.refresh_folders()
-            self.refresh_notes()
+        # Generate next available "New Folder" name
+        base_name = "New Folder"
+        name = base_name
+        counter = 2
+        while storage.folder_name_exists(name, parent_id=self.current_folder_id):
+            name = f"{base_name} {counter}"
+            counter += 1
 
-    def _show_note_context_menu(self, pos):
-        item = self.notes_list.itemAt(pos)
-        if not item:
-            return
-        note_id = item.data(Qt.ItemDataRole.UserRole)
-        self._show_note_context_menu_for_id(note_id, self.notes_list.mapToGlobal(pos))
+        folder_id = storage.create_folder(name, parent_id=self.current_folder_id)
+        self.refresh_items()
 
-    def _show_note_context_menu_for_id(self, note_id: int, global_pos: QPoint):
-        note = storage.get_note(note_id)
-        if not note:
-            return
+        # Trigger inline rename on the newly created folder widget
+        QTimer.singleShot(100, lambda: self._trigger_rename_for_item("folder", folder_id))
 
-        theme = getattr(self, "_current_theme", config.get("theme", "dark"))
-        menu = QMenu(self)
+    def _trigger_rename_for_item(self, item_type: str, item_id: int):
+        for child in self.items_container.findChildren(FileItemWidget):
+            if child.item_type == item_type and child.item_id == item_id:
+                self.scroll_area.ensureWidgetVisible(child)
+                child.start_rename()
+                break
 
-        # Pin / Unpin
-        pin_text = "Unpin Note" if note["is_pinned"] else "Pin to Top"
-        action_pin = menu.addAction(get_fa_icon("bookmark", theme, 14), pin_text)
-
-        # Rename
-        action_rename = menu.addAction(get_fa_icon("pen", theme, 16), "Rename Note")
-
-        menu.addSeparator()
-
-        # Delete
-        action_delete = menu.addAction(get_fa_icon("trash", theme, 16), "Delete Note")
-
-        action = menu.exec(global_pos)
-        if action == action_pin:
-            storage.update_note(note_id, is_pinned=0 if note["is_pinned"] else 1)
-            self.refresh_notes()
-        elif action == action_rename:
-            new_title, ok = QInputDialog.getText(self, "Rename Note", "New Title:", text=note["title"])
-            if ok and new_title.strip():
-                title = new_title.strip()
-                storage.update_note(note_id, title=title)
-                self.refresh_notes()
-                self.note_renamed.emit(note_id, title)
-        elif action == action_delete:
-            self._confirm_and_delete_note(note_id, note["title"])
+    def get_visible_notes(self) -> list:
+        return getattr(self, "_visible_notes", [])
 
     def select_first_note(self):
-        if self.notes_list.count() > 0:
-            first_item = self.notes_list.item(0)
-            note_id = first_item.data(Qt.ItemDataRole.UserRole)
-            self.current_note_id = note_id
+        notes = self.get_visible_notes()
+        if notes:
+            first_note_id = notes[0]["id"]
+            self.current_note_id = first_note_id
             self._sync_active_note_item()
-            self.note_selected.emit(note_id)
+            self.note_selected.emit(first_note_id)
+
+    def keyPressEvent(self, event):
+        # Keyboard productivity shortcuts: F2 to rename, Delete to delete
+        if event.key() == Qt.Key.Key_F2:
+            target = self.selected_item or (("note", self.current_note_id) if self.current_note_id else None)
+            if target:
+                item_type, item_id = target
+                self._trigger_rename_for_item(item_type, item_id)
+                event.accept()
+                return
+        elif event.key() == Qt.Key.Key_Delete:
+            target = self.selected_item or (("note", self.current_note_id) if self.current_note_id else None)
+            if target:
+                item_type, item_id = target
+                if item_type == "note":
+                    note = storage.get_note(item_id)
+                    if note:
+                        self._confirm_and_delete("note", item_id, note["title"])
+                else:
+                    folder = storage.get_folder(item_id)
+                    if folder:
+                        self._confirm_and_delete("folder", item_id, folder["name"])
+                event.accept()
+                return
+        super().keyPressEvent(event)

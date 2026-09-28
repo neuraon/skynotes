@@ -65,14 +65,14 @@ class StorageManager:
         <h3>✨ Key Features:</h3>
         <ul>
             <li><b>100% Offline & Private:</b> Your notes and AI models stay exclusively on your computer. Zero telemetry, zero online APIs.</li>
-            <li><b>Word-Class Formatting:</b> Headings, bold, italic, underline, custom fonts, text colors, highlights, bullet/numbered lists, and tables.</li>
+            <li><b>Word-Class Formatting:</b> Headings, bold, italic, underline, custom fonts, text colors, highlights, bullet/numbered lists.</li>
             <li><b>Local GGUF AI:</b> Connect any local <code>.gguf</code> model file to summarize, rewrite, continue writing, or chat right beside your notes.</li>
             <li><b>Instant Export:</b> Export your formatted documents directly to PDF or HTML with one click.</li>
         </ul>
         <hr/>
         <p><i>Tip: Open the AI Assistant panel on the right and load your .gguf model to get started with offline intelligence!</i></p>
         """
-        welcome_plain = "Welcome to Skynotes by Neuraon\n\nSkynotes is your private, offline desktop workspace combining a Word-like document editor with integrated local GGUF AI intelligence.\n\nKey Features:\n- 100% Offline & Private: Zero telemetry, zero online APIs.\n- Word-Class Formatting: Headings, bold, italic, underline, lists, and tables.\n- Local GGUF AI: Connect any local .gguf model file.\n- Instant Export: Export to PDF or HTML."
+        welcome_plain = "Welcome to Skynotes by Neuraon\n\nSkynotes is your private, offline desktop workspace combining a Word-like document editor with integrated local GGUF AI intelligence.\n\nKey Features:\n- 100% Offline & Private: Zero telemetry, zero online APIs.\n- Word-Class Formatting: Headings, bold, italic, underline, lists.\n- Local GGUF AI: Connect any local .gguf model file.\n- Instant Export: Export to PDF or HTML."
         
         cur = conn.cursor()
         cur.execute(
@@ -82,30 +82,174 @@ class StorageManager:
         conn.commit()
 
     # --- Folder Operations ---
-    def create_folder(self, name, parent_id=None):
+    def create_folder(self, name: str, parent_id=None) -> int:
+        name = name.strip() if name else "New Folder"
         with self.get_connection() as conn:
             cur = conn.cursor()
             cur.execute("INSERT INTO folders (name, parent_id) VALUES (?, ?)", (name, parent_id))
             conn.commit()
             return cur.lastrowid
 
-    def get_folders(self):
+    def get_folder(self, folder_id: int):
         with self.get_connection() as conn:
             cur = conn.cursor()
-            cur.execute("SELECT * FROM folders ORDER BY name ASC")
+            cur.execute("SELECT * FROM folders WHERE id = ?", (folder_id,))
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+    def get_folders(self, parent_id=_UNSET, search_query: str = None, sort_by: str = "name_asc"):
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            query = "SELECT * FROM folders WHERE 1=1"
+            params = []
+
+            if parent_id is None:
+                query += " AND parent_id IS NULL"
+            elif parent_id is not _UNSET:
+                query += " AND parent_id = ?"
+                params.append(parent_id)
+
+            if search_query:
+                query += " AND name LIKE ? ESCAPE '\\'"
+                like_str = f"%{_escape_like(search_query)}%"
+                params.append(like_str)
+
+            if sort_by == "name_desc":
+                query += " ORDER BY name COLLATE NOCASE DESC"
+            elif sort_by == "created_desc":
+                query += " ORDER BY created_at DESC"
+            elif sort_by == "created_asc":
+                query += " ORDER BY created_at ASC"
+            else:
+                query += " ORDER BY name COLLATE NOCASE ASC"
+
+            cur.execute(query, params)
             return [dict(row) for row in cur.fetchall()]
 
-    def rename_folder(self, folder_id, new_name):
+    def rename_folder(self, folder_id: int, new_name: str):
         with self.get_connection() as conn:
             cur = conn.cursor()
-            cur.execute("UPDATE folders SET name = ? WHERE id = ?", (new_name, folder_id))
+            cur.execute("UPDATE folders SET name = ? WHERE id = ?", (new_name.strip(), folder_id))
             conn.commit()
 
-    def delete_folder(self, folder_id):
+    def delete_folder(self, folder_id: int):
         with self.get_connection() as conn:
             cur = conn.cursor()
             cur.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
             conn.commit()
+
+    def move_folder(self, folder_id: int, new_parent_id) -> bool:
+        if folder_id == new_parent_id:
+            return False
+        if new_parent_id is not None and self.is_descendant_folder(folder_id, new_parent_id):
+            return False
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("UPDATE folders SET parent_id = ? WHERE id = ?", (new_parent_id, folder_id))
+            conn.commit()
+        return True
+
+    def is_descendant_folder(self, folder_id: int, potential_child_id) -> bool:
+        if potential_child_id is None or folder_id is None:
+            return False
+        if folder_id == potential_child_id:
+            return True
+        curr_id = potential_child_id
+        visited = set()
+        while curr_id is not None and curr_id not in visited:
+            visited.add(curr_id)
+            f = self.get_folder(curr_id)
+            if not f:
+                break
+            if f["parent_id"] == folder_id:
+                return True
+            curr_id = f["parent_id"]
+        return False
+
+    def get_folder_path(self, folder_id) -> list:
+        if folder_id is None:
+            return []
+        path = []
+        curr_id = folder_id
+        visited = set()
+        while curr_id is not None and curr_id not in visited:
+            visited.add(curr_id)
+            f = self.get_folder(curr_id)
+            if not f:
+                break
+            path.append({"id": f["id"], "name": f["name"]})
+            curr_id = f["parent_id"]
+        path.reverse()
+        return path
+
+    def get_folder_item_count(self, folder_id) -> dict:
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            if folder_id is None:
+                cur.execute("SELECT COUNT(*) FROM folders WHERE parent_id IS NULL")
+                folders_cnt = cur.fetchone()[0]
+                cur.execute("SELECT COUNT(*) FROM notes WHERE folder_id IS NULL")
+                notes_cnt = cur.fetchone()[0]
+            else:
+                cur.execute("SELECT COUNT(*) FROM folders WHERE parent_id = ?", (folder_id,))
+                folders_cnt = cur.fetchone()[0]
+                cur.execute("SELECT COUNT(*) FROM notes WHERE folder_id = ?", (folder_id,))
+                notes_cnt = cur.fetchone()[0]
+            return {
+                "folders": folders_cnt,
+                "notes": notes_cnt,
+                "total": folders_cnt + notes_cnt
+            }
+
+    def folder_name_exists(self, name: str, parent_id=None, exclude_id=None) -> bool:
+        name = name.strip()
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            query = "SELECT id FROM folders WHERE LOWER(name) = LOWER(?)"
+            params = [name]
+            if parent_id is None:
+                query += " AND parent_id IS NULL"
+            else:
+                query += " AND parent_id = ?"
+                params.append(parent_id)
+            if exclude_id is not None:
+                query += " AND id != ?"
+                params.append(exclude_id)
+            cur.execute(query, params)
+            return cur.fetchone() is not None
+
+    def duplicate_folder(self, folder_id: int, target_parent_id=_UNSET):
+        src = self.get_folder(folder_id)
+        if not src:
+            return None
+        parent_id = src["parent_id"] if target_parent_id is _UNSET else target_parent_id
+        base_name = f"{src['name']} (Copy)" if parent_id == src["parent_id"] else src["name"]
+        new_name = base_name
+        counter = 2
+        while self.folder_name_exists(new_name, parent_id=parent_id):
+            new_name = f"{base_name} {counter}"
+            counter += 1
+
+        new_folder_id = self.create_folder(new_name, parent_id=parent_id)
+
+        # Duplicate notes in this folder
+        notes = self.get_notes(folder_id=folder_id)
+        for n in notes:
+            full_note = self.get_note(n["id"])
+            if full_note:
+                self.create_note(
+                    title=full_note["title"],
+                    folder_id=new_folder_id,
+                    content_html=full_note["content_html"],
+                    content_plain=full_note["content_plain"]
+                )
+
+        # Recursively duplicate child folders
+        children = self.get_folders(parent_id=folder_id)
+        for child in children:
+            self.duplicate_folder(child["id"], target_parent_id=new_folder_id)
+
+        return new_folder_id
 
     # --- Note Operations ---
     def create_note(self, title="Untitled Note", folder_id=None, content_html="", content_plain=""):
@@ -122,13 +266,15 @@ class StorageManager:
             conn.commit()
             return cur.lastrowid
 
-    def get_notes(self, folder_id=None, search_query=None):
+    def get_notes(self, folder_id=_UNSET, search_query=None, sort_by="updated_desc"):
         with self.get_connection() as conn:
             cur = conn.cursor()
             query = "SELECT id, folder_id, title, is_pinned, created_at, updated_at FROM notes WHERE 1=1"
             params = []
 
-            if folder_id is not None:
+            if folder_id is None:
+                query += " AND folder_id IS NULL"
+            elif folder_id is not _UNSET:
                 query += " AND folder_id = ?"
                 params.append(folder_id)
 
@@ -137,7 +283,19 @@ class StorageManager:
                 like_str = f"%{_escape_like(search_query)}%"
                 params.extend([like_str, like_str])
 
-            query += " ORDER BY is_pinned DESC, updated_at DESC"
+            if sort_by == "name_asc":
+                query += " ORDER BY is_pinned DESC, title COLLATE NOCASE ASC"
+            elif sort_by == "name_desc":
+                query += " ORDER BY is_pinned DESC, title COLLATE NOCASE DESC"
+            elif sort_by == "created_desc":
+                query += " ORDER BY is_pinned DESC, created_at DESC"
+            elif sort_by == "created_asc":
+                query += " ORDER BY is_pinned DESC, created_at ASC"
+            elif sort_by == "updated_asc":
+                query += " ORDER BY is_pinned DESC, updated_at ASC"
+            else:
+                query += " ORDER BY is_pinned DESC, updated_at DESC"
+
             cur.execute(query, params)
             return [dict(row) for row in cur.fetchall()]
 
@@ -186,6 +344,51 @@ class StorageManager:
             cur = conn.cursor()
             cur.execute("DELETE FROM notes WHERE id = ?", (note_id,))
             conn.commit()
+
+    def move_note(self, note_id: int, new_folder_id):
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE notes SET folder_id = ?, updated_at = ? WHERE id = ?",
+                (new_folder_id, _utc_now(), note_id)
+            )
+            conn.commit()
+
+    def duplicate_note(self, note_id: int, new_title=None):
+        note = self.get_note(note_id)
+        if not note:
+            return None
+        base_title = new_title if new_title else f"{note['title']} (Copy)"
+        title = base_title
+        counter = 2
+        while self.note_title_exists(title, folder_id=note["folder_id"]):
+            title = f"{base_title} {counter}"
+            counter += 1
+
+        new_id = self.create_note(
+            title=title,
+            folder_id=note["folder_id"],
+            content_html=note["content_html"],
+            content_plain=note["content_plain"]
+        )
+        return new_id
+
+    def note_title_exists(self, title: str, folder_id=None, exclude_id=None) -> bool:
+        title = title.strip()
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            query = "SELECT id FROM notes WHERE LOWER(title) = LOWER(?)"
+            params = [title]
+            if folder_id is None:
+                query += " AND folder_id IS NULL"
+            else:
+                query += " AND folder_id = ?"
+                params.append(folder_id)
+            if exclude_id is not None:
+                query += " AND id != ?"
+                params.append(exclude_id)
+            cur.execute(query, params)
+            return cur.fetchone() is not None
 
 
 storage = StorageManager()

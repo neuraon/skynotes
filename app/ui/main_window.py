@@ -1,8 +1,7 @@
 import time
 from typing import Optional
 from PyQt6.QtWidgets import (
-    QMainWindow, QSplitter, QStatusBar, QFileDialog, QMessageBox,
-    QApplication, QMenu, QDialog
+    QMainWindow, QSplitter, QStatusBar, QFileDialog, QMessageBox, QDialog
 )
 from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices
@@ -18,6 +17,7 @@ from app.core.storage import storage
 from app.core.exporter import Exporter
 from app.ui.sidebar import NotesSidebar
 from app.ui.editor import DocumentEditor
+from app import __version__
 from app.ui.ribbon import RibbonBar
 from app.ui.ai_panel import AIPanel
 from app.ui.model_dialog import ModelDialog
@@ -55,8 +55,10 @@ class MainWindow(QMainWindow):
         self._setup_menu_bar()
         self._apply_theme()
 
-        # Load first note on startup
-        self.sidebar.select_first_note()
+        # Start with all windows active: load active note if available, and focus the editor
+        if self.sidebar.notes_list.count() > 0:
+            self.sidebar.select_first_note()
+        self.editor.text_edit.setFocus()
 
     def _init_ui(self):
         # 1. Editor Canvas
@@ -68,8 +70,11 @@ class MainWindow(QMainWindow):
         # 2. Word-like Ribbon Bar
         self.ribbon = RibbonBar(self.editor.text_edit, self)
         self.ribbon.page_size_changed.connect(self.editor.set_page_size)
+        self.ribbon.pages_requested.connect(lambda: self.editor.show_pages_panel(self.ribbon.btn_pages))
         self.ribbon.margins_changed.connect(self.editor.set_margins)
         self.ribbon.zoom_changed.connect(self.editor.set_zoom)
+        self.ribbon.fit_width_requested.connect(self.editor.fit_to_width)
+        self.ribbon.fit_page_requested.connect(self.editor.fit_to_page)
         self.editor.zoom_changed.connect(self.ribbon.set_zoom_text)
         self.ribbon.toggle_sidebar_clicked.connect(self._toggle_sidebar)
         self.ribbon.toggle_ai_clicked.connect(self._toggle_ai_panel)
@@ -100,13 +105,16 @@ class MainWindow(QMainWindow):
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setStretchFactor(2, 0)
 
-        # Give the document the workspace by default; open AI only when requested.
-        self.ai_panel.hide()
-        self.splitter.setSizes([260, 1100, 0])
-        self.ribbon.set_ai_checked(False)
+        # All windows/panels active and visible side-by-side
+        self.sidebar.show()
+        self.editor.show()
+        self.ai_panel.show()
+        self.splitter.setSizes([260, 780, 340])
+        self.ribbon.set_sidebar_checked(True)
+        self.ribbon.set_ai_checked(True)
         self.splitter.setCollapsible(0, False)
         self.splitter.setCollapsible(1, False)
-        self.splitter.setCollapsible(2, True)
+        self.splitter.setCollapsible(2, False)
 
         self.setCentralWidget(self.splitter)
 
@@ -250,6 +258,10 @@ class MainWindow(QMainWindow):
         self.action_toggle_sidebar.triggered.connect(self._toggle_sidebar)
         menu_view.addAction(self.action_toggle_sidebar)
         menu_view.addAction(self.action_toggle_ai)
+        self.action_pages = QAction("&Pages Panel...", self)
+        self.action_pages.setShortcut(QKeySequence("Ctrl+Shift+P"))
+        self.action_pages.triggered.connect(lambda: self.editor.show_pages_panel(self.ribbon.btn_pages))
+        menu_view.addAction(self.action_pages)
 
         menu_view.addSeparator()
 
@@ -279,6 +291,16 @@ class MainWindow(QMainWindow):
         self.action_zoom_reset.setShortcut(QKeySequence("Ctrl+0"))
         self.action_zoom_reset.triggered.connect(self.editor.reset_zoom)
         menu_view.addAction(self.action_zoom_reset)
+
+        self.action_fit_width = QAction("Fit to &Width", self)
+        self.action_fit_width.setShortcut(QKeySequence("Ctrl+Alt+W"))
+        self.action_fit_width.triggered.connect(self.editor.fit_to_width)
+        menu_view.addAction(self.action_fit_width)
+
+        self.action_fit_page = QAction("Fit to &Page", self)
+        self.action_fit_page.setShortcut(QKeySequence("Ctrl+Alt+P"))
+        self.action_fit_page.triggered.connect(self.editor.fit_to_page)
+        menu_view.addAction(self.action_fit_page)
 
         # Help Menu
         menu_help = menubar.addMenu("&Help")
@@ -324,11 +346,17 @@ class MainWindow(QMainWindow):
         self.action_toggle_ai.setIcon(get_fa_icon("robot", theme, 16))
 
         self.action_toggle_sidebar.setIcon(get_fa_icon("file", theme, 16))
+        if hasattr(self, "action_pages"):
+            self.action_pages.setIcon(get_fa_icon("file", theme, 16))
         self.action_dots.setIcon(get_fa_icon("grid", theme, 16))
         self.action_theme.setIcon(get_fa_icon("sun" if theme == "dark" else "moon", theme, 16))
         self.action_zoom_in.setIcon(get_zoom_icon(theme, "in", 16))
         self.action_zoom_out.setIcon(get_zoom_icon(theme, "out", 16))
         self.action_zoom_reset.setIcon(get_fa_icon("magnifying_glass", theme, 16))
+        if hasattr(self, "action_fit_width"):
+            self.action_fit_width.setIcon(get_fa_icon("arrows_left_right", theme, 16))
+        if hasattr(self, "action_fit_page"):
+            self.action_fit_page.setIcon(get_fa_icon("file", theme, 16))
 
         self.action_about.setIcon(get_fa_icon("info", theme, 16))
         self.action_github.setIcon(get_fa_icon("code", theme, 16))
@@ -338,20 +366,12 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(get_stylesheet(theme))
         if hasattr(self, "editor") and hasattr(self.editor, "set_theme"):
             self.editor.set_theme(theme)
-        elif hasattr(self, "editor") and hasattr(self.editor, "page_container"):
-            self.editor.page_container.set_theme(theme)
         if hasattr(self, "ribbon") and hasattr(self.ribbon, "apply_theme"):
             self.ribbon.apply_theme(theme)
-        elif hasattr(self, "ribbon") and hasattr(self.ribbon, "apply_theme_icons"):
-            self.ribbon.apply_theme_icons(theme)
         if hasattr(self, "sidebar") and hasattr(self.sidebar, "apply_theme"):
             self.sidebar.apply_theme(theme)
-        elif hasattr(self, "sidebar") and hasattr(self.sidebar, "apply_theme_icons"):
-            self.sidebar.apply_theme_icons(theme)
         if hasattr(self, "ai_panel") and hasattr(self.ai_panel, "apply_theme"):
             self.ai_panel.apply_theme(theme)
-        elif hasattr(self, "ai_panel") and hasattr(self.ai_panel, "apply_theme_icons"):
-            self.ai_panel.apply_theme_icons(theme)
         self._apply_menu_icons(theme)
 
     def _toggle_theme(self):
@@ -361,12 +381,15 @@ class MainWindow(QMainWindow):
         self._apply_theme()
 
     def _toggle_canvas_dots(self, checked: bool):
-        if hasattr(self, "editor") and hasattr(self.editor, "page_container"):
-            self.editor.page_container.set_show_dots(checked)
+        if hasattr(self, "editor"):
+            if hasattr(self.editor, "set_show_dots"):
+                self.editor.set_show_dots(checked)
+            elif hasattr(self.editor, "canvas_view"):
+                self.editor.canvas_view.set_show_dots(checked)
 
     def _load_note(self, note_id: int):
         # Save previous note if modified
-        if self.current_note_id and self.current_note_id != note_id and self.has_unsaved_changes:
+        if (self.current_note_id and self.current_note_id != note_id and self.has_unsaved_changes) or (not self.current_note_id and self.has_unsaved_changes):
             self._save_current_note_now()
 
         note = storage.get_note(note_id)
@@ -379,6 +402,7 @@ class MainWindow(QMainWindow):
         self.first_unsaved_time = None
         self.editor.set_content(note["title"], note["content_html"])
         self.is_loading_note = False
+        self.setWindowTitle(f"{note['title']} - Skynotes by Neuraon")
         self.status_bar.showMessage(f"Loaded: {note['title']}", 2500)
 
     def _on_editor_modified(self):
@@ -398,46 +422,44 @@ class MainWindow(QMainWindow):
             if not self.save_timer.isActive():
                 self.save_timer.start(5000)
 
-    def _auto_save_current_note(self):
-        if not self.current_note_id or not self.has_unsaved_changes:
-            return
-
+    def _persist_current_note(self, status_msg: str):
         title = self.editor.get_title()
         html = self.editor.get_html()
         plain = self.editor.get_plain_text()
 
-        storage.update_note(
-            self.current_note_id,
-            title=title,
-            content_html=html,
-            content_plain=plain
-        )
+        if not self.current_note_id:
+            if (not title or title == "Untitled Document") and not plain.strip():
+                return
+            self.current_note_id = storage.create_note(
+                title=title if title != "Untitled Document" else "Untitled Note",
+                folder_id=self.sidebar.current_folder_id,
+                content_html=html,
+                content_plain=plain
+            )
+            self.sidebar.current_note_id = self.current_note_id
+        else:
+            storage.update_note(
+                self.current_note_id,
+                title=title,
+                content_html=html,
+                content_plain=plain,
+            )
+
         self.has_unsaved_changes = False
         self.first_unsaved_time = None
         self.editor.set_saved_status("Saved")
-        self.status_bar.showMessage("Auto-saved (5s)", 2000)
+        self.setWindowTitle(f"{title} - Skynotes by Neuraon")
+        self.status_bar.showMessage(status_msg, 2000)
         self.sidebar.refresh_notes()
+
+    def _auto_save_current_note(self):
+        if not self.has_unsaved_changes:
+            return
+        self._persist_current_note("Auto-saved (5s)")
 
     def _save_current_note_now(self):
         self.save_timer.stop()
-        if not self.current_note_id:
-            return
-
-        title = self.editor.get_title()
-        html = self.editor.get_html()
-        plain = self.editor.get_plain_text()
-
-        storage.update_note(
-            self.current_note_id,
-            title=title,
-            content_html=html,
-            content_plain=plain
-        )
-        self.has_unsaved_changes = False
-        self.first_unsaved_time = None
-        self.editor.set_saved_status("Saved")
-        self.status_bar.showMessage("Note saved successfully.", 2000)
-        self.sidebar.refresh_notes()
+        self._persist_current_note("Note saved successfully.")
 
     def _on_note_deleted(self, note_id: int):
         if self.current_note_id == note_id:
@@ -454,6 +476,7 @@ class MainWindow(QMainWindow):
     def _on_note_renamed(self, note_id: int, title: str):
         if self.current_note_id == note_id:
             self.editor.title_input.setText(title)
+            self.setWindowTitle(f"{title} - Skynotes by Neuraon")
 
     def _get_active_note_data(self) -> dict:
         return {
@@ -604,7 +627,7 @@ class MainWindow(QMainWindow):
             self,
             "About Skynotes by Neuraon",
             "<h3>Skynotes by Neuraon</h3>"
-            "<p><b>Version 1.0.0</b></p>"
+            f"<p><b>Version {__version__}</b></p>"
             "<p>100% Offline Desktop Word Processor & Note-Taking Workspace "
             "with local GGUF AI model inference.</p>"
             "<p>Built with Python & PyQt6.</p>"

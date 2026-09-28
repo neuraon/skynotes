@@ -16,15 +16,14 @@ from app.ui.style import get_tokens
 
 def format_ai_response_to_html(raw: str, theme: str = "dark") -> str:
     """Formats AI response markdown into rich HTML with syntax code boxes, suggestions, and bold styling."""
-    t = get_tokens(theme)
-    is_dark = theme == "dark"
-    code_bg = "#181825" if is_dark else "#f1f5f9"
-    code_border = "#313244" if is_dark else "#cbd5e1"
-    code_text = "#a6e3a1" if is_dark else "#0f172a"
-    lang_color = "#89b4fa" if is_dark else "#4f46e5"
-    inline_bg = "#313244" if is_dark else "#e2e8f0"
-    inline_text = "#f9e2af" if is_dark else "#1e1b4b"
-    heading_color = "#89b4fa" if is_dark else "#4338ca"
+    tokens = get_tokens(theme)
+    code_bg = tokens.bg_surface_elevated
+    code_border = tokens.border_medium
+    code_text = tokens.text_primary
+    lang_color = tokens.action_primary_bg
+    inline_bg = tokens.bg_surface_hover
+    inline_text = tokens.info
+    heading_color = tokens.action_primary_bg
 
     def replace_code_block(match):
         lang = match.group(1) or ""
@@ -290,7 +289,7 @@ class AIPanel(QFrame):
         self.btn_stop.setIconSize(QSize(16, 16))
 
         self.btn_send.setFixedHeight(30)
-        self.btn_send.setIcon(get_fa_icon("paper_plane", theme, 13, custom_color="#ffffff"))
+        self.btn_send.setIcon(get_fa_icon("paper_plane", theme, 13, custom_color=tokens.action_primary_text))
         self.btn_send.setIconSize(QSize(16, 16))
 
         self.update_model_status()
@@ -303,14 +302,14 @@ class AIPanel(QFrame):
         tokens = get_tokens(theme)
         if not LLAMA_CPP_AVAILABLE:
             self.lbl_model_badge.setText("● llama-cpp-python not installed")
-            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.danger_subtle}; color: {tokens.danger}; border: 1px solid {tokens.danger}40; border-radius: 11px; padding: 2px 10px; font-size: 11px; font-weight: 500;")
+            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.danger_subtle}; color: {tokens.danger}; border: 1px solid {tokens.danger_border}; border-radius: 11px; padding: 2px 10px; font-size: 11px; font-weight: 500;")
         elif engine.is_loaded():
             name = engine.get_model_name()
             self.lbl_model_badge.setText(f"● Active: {name}")
-            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.success}20; color: {tokens.success}; border: 1px solid {tokens.success}40; border-radius: 11px; padding: 2px 10px; font-size: 11px; font-weight: 500;")
+            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.success_subtle}; color: {tokens.success}; border: 1px solid {tokens.success_border}; border-radius: 11px; padding: 2px 10px; font-size: 11px; font-weight: 500;")
         else:
             self.lbl_model_badge.setText("● No GGUF Model Loaded")
-            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.warning}20; color: {tokens.warning}; border: 1px solid {tokens.warning}40; border-radius: 11px; padding: 2px 10px; font-size: 11px; font-weight: 500;")
+            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.warning_subtle}; color: {tokens.warning}; border: 1px solid {tokens.warning_border}; border-radius: 11px; padding: 2px 10px; font-size: 11px; font-weight: 500;")
 
     def execute_task_from_menu(self, task_type: str):
         """Called from Main Window menu actions."""
@@ -383,7 +382,7 @@ class AIPanel(QFrame):
         tokens = get_tokens(self._current_theme)
 
         # Append to UI
-        self.chat_display.append(f"<b style='color: {tokens.accent};'>You:</b> {user_prompt}<br/>")
+        self.chat_display.append(f"<b style='color: {tokens.action_primary_bg};'>You:</b> {user_prompt}<br/>")
         self.chat_display.append(f"<b style='color: {tokens.success};'>AI:</b> ")
         self.response_start_pos = self.chat_display.textCursor().position()
 
@@ -430,7 +429,8 @@ class AIPanel(QFrame):
         self.btn_copy.setEnabled(has_resp)
 
     def _on_inference_error(self, err: str):
-        self.chat_display.append(f"<br/><span style='color: #f38ba8;'>Error: {err}</span><br/>")
+        tokens = get_tokens(self._current_theme)
+        self.chat_display.append(f"<br/><span style='color: {tokens.danger}; font-weight: 500;'>Error: {err}</span><br/>")
         self.btn_send.setEnabled(True)
         self.btn_stop.setEnabled(False)
 

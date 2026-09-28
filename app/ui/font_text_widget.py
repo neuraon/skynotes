@@ -6,7 +6,7 @@ import shutil
 from PyQt6.QtWidgets import (
     QWidget, QFrame, QHBoxLayout, QVBoxLayout, QLabel, QLineEdit,
     QToolButton, QMenu, QWidgetAction, QListWidget, QListWidgetItem,
-    QGraphicsDropShadowEffect, QApplication, QPushButton, QFileDialog, QMessageBox
+    QPushButton, QFileDialog, QMessageBox
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QSize, QPoint, QEvent
 from PyQt6.QtGui import (
@@ -523,15 +523,3 @@ class FontTextInputWidget(QFrame):
             }}
         """)
 
-
-if __name__ == "__main__":
-    import sys
-    app = QApplication(sys.argv)
-    window = QWidget()
-    window.setWindowTitle("Font Picker Demo")
-    window.resize(400, 100)
-    layout = QVBoxLayout(window)
-    widget = FontTextInputWidget()
-    layout.addWidget(widget)
-    window.show()
-    sys.exit(app.exec())

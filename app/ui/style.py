@@ -1,13 +1,12 @@
 import os
 from dataclasses import dataclass
-from typing import Dict
 
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets").replace("\\", "/")
 
 
 @dataclass(frozen=True)
 class ThemeTokens:
-    """Semantic color variables for Skynotes themes."""
+    """Semantic design tokens defining a consistent color system across Skynotes."""
     name: str
 
     # Window & Surface Backgrounds
@@ -16,59 +15,140 @@ class ThemeTokens:
     bg_surface_elevated: str
     bg_surface_hover: str
     bg_surface_active: str
+    bg_surface_selected: str
 
     # Canvas & Document Page
     bg_desk: str
+    canvas_dot: str
     bg_page: str
     border_page: str
+    shadow_page: str
 
     # Typography
     text_primary: str
     text_secondary: str
     text_muted: str
+    text_disabled: str
     text_on_accent: str
 
-    # Borders & Dividers
+    # Borders & Focus States
     border_subtle: str
     border_medium: str
     border_focus: str
+    focus_ring: str
 
-    # Accent (Indigo)
-    accent: str
-    accent_hover: str
-    accent_pressed: str
-    accent_subtle: str
-    accent_border: str
+    # Primary Actions
+    action_primary_bg: str
+    action_primary_hover: str
+    action_primary_pressed: str
+    action_primary_border: str
+    action_primary_text: str
 
-    # Sky Blue Accent (Font hover & highlights)
-    accent_sky: str
-    sky_hover: str
-    sky_subtle: str
-    sky_border: str
+    # Secondary Actions
+    action_secondary_bg: str
+    action_secondary_hover: str
+    action_secondary_pressed: str
+    action_secondary_border: str
+    action_secondary_text: str
 
-    # Semantic Status
+    # Destructive / Danger Actions & States
     danger: str
     danger_subtle: str
     danger_hover: str
-    success: str
-    warning: str
+    danger_pressed: str
+    danger_border: str
+    danger_text: str
 
-    # Input Fields
+    # Warning States (Unsaved changes, cautions)
+    warning: str
+    warning_subtle: str
+    warning_hover: str
+    warning_border: str
+    warning_text: str
+
+    # Success States (Saved changes, confirmations)
+    success: str
+    success_subtle: str
+    success_hover: str
+    success_border: str
+    success_text: str
+
+    # Information (Highlights, Links, Hints)
+    info: str
+    info_subtle: str
+    info_hover: str
+    info_border: str
+    info_text: str
+
+    # Selection States
+    selection_bg: str
+    selection_text: str
+
+    # Entity Icons
+    folder_icon: str
+    note_icon: str
+    note_active_icon: str
+    pin_icon: str
+
+    # Input Fields & Form Controls
     bg_input: str
     bg_input_hover: str
+    bg_input_focus: str
     border_input: str
+    border_input_focus: str
+
+    # Disabled States
+    bg_disabled: str
+    border_disabled: str
 
     # Scrollbars
     scrollbar_bg: str
     scrollbar_handle: str
     scrollbar_handle_hover: str
 
+    # Backward-compatibility property aliases
+    @property
+    def accent(self) -> str:
+        return self.action_primary_bg
+
+    @property
+    def accent_hover(self) -> str:
+        return self.action_primary_hover
+
+    @property
+    def accent_pressed(self) -> str:
+        return self.action_primary_pressed
+
+    @property
+    def accent_subtle(self) -> str:
+        return self.bg_surface_selected
+
+    @property
+    def accent_border(self) -> str:
+        return self.action_primary_border
+
+    @property
+    def accent_sky(self) -> str:
+        return self.info
+
+    @property
+    def sky_hover(self) -> str:
+        return self.info_hover
+
+    @property
+    def sky_subtle(self) -> str:
+        return self.info_subtle
+
+    @property
+    def sky_border(self) -> str:
+        return self.info_border
+
 
 class UI:
     """Standard UI metric and typography constants."""
     FONT_FAMILY = "'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif"
     FONT_CODE = "'Cascadia Code', Consolas, 'Courier New', monospace"
-    
+
     # Sizing & Alignment
     BUTTON_HEIGHT = 30
     SQUARE_BTN_SIZE = 30
@@ -86,38 +166,99 @@ class UI:
 
 DARK_TOKENS = ThemeTokens(
     name="dark",
+    # Surfaces
     bg_window="#11111b",
     bg_surface="#181825",
     bg_surface_elevated="#1e1e2e",
-    bg_surface_hover="#313244",
-    bg_surface_active="#45475a",
+    bg_surface_hover="#26283b",
+    bg_surface_active="#313244",
+    bg_surface_selected="#252945",
+
+    # Canvas & Document Page (Pure White Paper Canvas)
     bg_desk="#11111b",
+    canvas_dot="#31344f",
     bg_page="#ffffff",
     border_page="#cbd5e1",
+    shadow_page="rgba(0, 0, 0, 0.65)",
+
+    # Typography
     text_primary="#cdd6f4",
     text_secondary="#a6adc8",
     text_muted="#6c7086",
+    text_disabled="#585b70",
     text_on_accent="#ffffff",
+
+    # Borders & Focus
     border_subtle="#24273a",
     border_medium="#313244",
     border_focus="#6366f1",
-    accent="#4f46e5",
-    accent_hover="#4338ca",
-    accent_pressed="#3730a3",
-    accent_subtle="#2b2d42",
-    accent_border="#6366f1",
-    accent_sky="#38bdf8",
-    sky_hover="#0284c7",
-    sky_subtle="#0c2338",
-    sky_border="#38bdf8",
+    focus_ring="#6366f1",
+
+    # Primary Actions
+    action_primary_bg="#4f46e5",
+    action_primary_hover="#4338ca",
+    action_primary_pressed="#3730a3",
+    action_primary_border="#6366f1",
+    action_primary_text="#ffffff",
+
+    # Secondary Actions
+    action_secondary_bg="#1e1e2e",
+    action_secondary_hover="#26283b",
+    action_secondary_pressed="#313244",
+    action_secondary_border="#313244",
+    action_secondary_text="#cdd6f4",
+
+    # Destructive / Danger
     danger="#ef4444",
     danger_subtle="#2d1c25",
     danger_hover="#dc2626",
-    success="#10b981",
+    danger_pressed="#b91c1c",
+    danger_border="#f87171",
+    danger_text="#ffffff",
+
+    # Warning
     warning="#f59e0b",
-    bg_input="#1e1e2e",
-    bg_input_hover="#24273a",
+    warning_subtle="#2b2218",
+    warning_hover="#d97706",
+    warning_border="#fbbf24",
+    warning_text="#ffffff",
+
+    # Success
+    success="#10b981",
+    success_subtle="#142921",
+    success_hover="#059669",
+    success_border="#34d399",
+    success_text="#ffffff",
+
+    # Information
+    info="#38bdf8",
+    info_subtle="#0c2338",
+    info_hover="#0284c7",
+    info_border="#38bdf8",
+    info_text="#ffffff",
+
+    # Selection
+    selection_bg="#3b3e66",
+    selection_text="#ffffff",
+
+    # Entity Icons
+    folder_icon="#f59e0b",
+    note_icon="#818cf8",
+    note_active_icon="#a5b4fc",
+    pin_icon="#fbbf24",
+
+    # Inputs
+    bg_input="#181825",
+    bg_input_hover="#1e1e2e",
+    bg_input_focus="#1e1e2e",
     border_input="#313244",
+    border_input_focus="#6366f1",
+
+    # Disabled
+    bg_disabled="#181825",
+    border_disabled="#24273a",
+
+    # Scrollbars
     scrollbar_bg="#181825",
     scrollbar_handle="#313244",
     scrollbar_handle_hover="#45475a",
@@ -125,38 +266,99 @@ DARK_TOKENS = ThemeTokens(
 
 LIGHT_TOKENS = ThemeTokens(
     name="light",
+    # Surfaces
     bg_window="#f8fafc",
     bg_surface="#ffffff",
     bg_surface_elevated="#f1f5f9",
-    bg_surface_hover="#e2e8f0",
-    bg_surface_active="#cbd5e1",
+    bg_surface_hover="#f1f5f9",
+    bg_surface_active="#e2e8f0",
+    bg_surface_selected="#eef2ff",
+
+    # Canvas & Document Page
     bg_desk="#e2e8f0",
+    canvas_dot="#cbd5e1",
     bg_page="#ffffff",
     border_page="#cbd5e1",
+    shadow_page="rgba(15, 23, 42, 0.12)",
+
+    # Typography
     text_primary="#0f172a",
     text_secondary="#334155",
     text_muted="#64748b",
+    text_disabled="#94a3b8",
     text_on_accent="#ffffff",
+
+    # Borders & Focus
     border_subtle="#f1f5f9",
     border_medium="#e2e8f0",
     border_focus="#4f46e5",
-    accent="#4f46e5",
-    accent_hover="#4338ca",
-    accent_pressed="#3730a3",
-    accent_subtle="#eef2ff",
-    accent_border="#6366f1",
-    accent_sky="#0284c7",
-    sky_hover="#0ea5e9",
-    sky_subtle="#f0f9ff",
-    sky_border="#0ea5e9",
+    focus_ring="#4f46e5",
+
+    # Primary Actions
+    action_primary_bg="#4f46e5",
+    action_primary_hover="#4338ca",
+    action_primary_pressed="#3730a3",
+    action_primary_border="#4338ca",
+    action_primary_text="#ffffff",
+
+    # Secondary Actions
+    action_secondary_bg="#f8fafc",
+    action_secondary_hover="#f1f5f9",
+    action_secondary_pressed="#e2e8f0",
+    action_secondary_border="#cbd5e1",
+    action_secondary_text="#0f172a",
+
+    # Destructive / Danger
     danger="#ef4444",
     danger_subtle="#fef2f2",
     danger_hover="#dc2626",
-    success="#10b981",
-    warning="#f59e0b",
+    danger_pressed="#b91c1c",
+    danger_border="#fca5a5",
+    danger_text="#ffffff",
+
+    # Warning
+    warning="#d97706",
+    warning_subtle="#fffbeb",
+    warning_hover="#b45309",
+    warning_border="#fcd34d",
+    warning_text="#ffffff",
+
+    # Success
+    success="#059669",
+    success_subtle="#ecfdf5",
+    success_hover="#047857",
+    success_border="#6ee7b7",
+    success_text="#ffffff",
+
+    # Information
+    info="#0284c7",
+    info_subtle="#f0f9ff",
+    info_hover="#0369a1",
+    info_border="#7dd3fc",
+    info_text="#ffffff",
+
+    # Selection
+    selection_bg="#c7d2fe",
+    selection_text="#1e1b4b",
+
+    # Entity Icons
+    folder_icon="#d97706",
+    note_icon="#4f46e5",
+    note_active_icon="#4338ca",
+    pin_icon="#d97706",
+
+    # Inputs
     bg_input="#ffffff",
     bg_input_hover="#f8fafc",
+    bg_input_focus="#ffffff",
     border_input="#cbd5e1",
+    border_input_focus="#4f46e5",
+
+    # Disabled
+    bg_disabled="#f1f5f9",
+    border_disabled="#e2e8f0",
+
+    # Scrollbars
     scrollbar_bg="#f1f5f9",
     scrollbar_handle="#cbd5e1",
     scrollbar_handle_hover="#94a3b8",
@@ -169,8 +371,12 @@ def get_tokens(theme: str = "dark") -> ThemeTokens:
 
 
 def build_stylesheet(t: ThemeTokens) -> str:
-    """Generates the full modern Qt application stylesheet from structured design variables."""
+    """Generates the full modern Qt application stylesheet using the unified semantic color system."""
     return f"""
+/* =========================================================================
+   Skynotes Semantic Color System & Component Styling
+   ========================================================================= */
+
 /* Main Application Window */
 QMainWindow {{
     background-color: {t.bg_window};
@@ -190,6 +396,7 @@ QMenuBar::item {{
     padding: 4px 8px;
     border-radius: {UI.RADIUS_SM}px;
     color: {t.text_primary};
+    text-align: center;
 }}
 
 QMenuBar::item:selected {{
@@ -229,6 +436,20 @@ QWidget {{
     font-size: 13px;
 }}
 
+/* General Scroll Area */
+QScrollArea {{
+    background: transparent;
+    border: none;
+}}
+
+QScrollArea > QWidget {{
+    background: transparent;
+}}
+
+QScrollArea > QWidget > QWidget {{
+    background: transparent;
+}}
+
 /* Top Ribbon & Toolbars */
 QToolBar#ribbonBar {{
     background-color: {t.bg_surface};
@@ -238,7 +459,7 @@ QToolBar#ribbonBar {{
     min-height: 42px;
 }}
 
-/* Tool Buttons: Unified 30px baseline, perfect square capability */
+/* Tool Buttons: Unified baseline, perfect square capability */
 QToolBar QToolButton {{
     background-color: transparent;
     color: {t.text_primary};
@@ -249,6 +470,33 @@ QToolBar QToolButton {{
     min-height: {UI.BUTTON_HEIGHT}px;
     max-height: {UI.BUTTON_HEIGHT}px;
     font-weight: 500;
+}}
+
+QToolBar QToolButton:hover {{
+    background-color: {t.bg_surface_hover};
+    border: 1px solid {t.border_medium};
+    color: {t.text_primary};
+}}
+
+QToolBar QToolButton:pressed {{
+    background-color: {t.bg_surface_active};
+}}
+
+QToolBar QToolButton:checked {{
+    background-color: {t.bg_surface_selected};
+    border: 1px solid {t.border_focus};
+    color: {t.action_primary_bg};
+}}
+
+QToolBar QToolButton:focus {{
+    border: 1.5px solid {t.border_focus};
+    outline: none;
+}}
+
+QToolBar QToolButton:disabled {{
+    color: {t.text_disabled};
+    background-color: transparent;
+    border-color: transparent;
 }}
 
 /* Perfect Square Tool Button Style */
@@ -313,19 +561,6 @@ QToolButton#qt_toolbar_ext_button::menu-indicator,
     height: 0px;
 }}
 
-QToolBar QToolButton:hover {{
-    background-color: {t.bg_surface_hover};
-    border: 1px solid {t.border_medium};
-    color: {t.text_primary};
-}}
-
-QToolBar QToolButton:pressed,
-QToolBar QToolButton:checked {{
-    background-color: {t.accent_subtle};
-    border: 1px solid {t.accent_border};
-    color: {t.accent};
-}}
-
 /* Connected Segmented Group Frames */
 QFrame.segmentedGroup,
 QFrame[class="segmentedGroup"] {{
@@ -357,7 +592,7 @@ QFrame[class="segmentedGroup"] QToolButton:hover {{
 
 QFrame.segmentedGroup QToolButton:checked,
 QFrame[class="segmentedGroup"] QToolButton:checked {{
-    background-color: {t.accent};
+    background-color: {t.action_primary_bg};
     color: {t.text_on_accent};
 }}
 
@@ -388,24 +623,33 @@ QFrame#fontTextInputFrame QToolButton#btnAddText {{
 }}
 
 QFrame#fontTextInputFrame QToolButton#btnAddText:hover {{
-    background-color: {t.accent};
-    border-color: {t.accent_border};
+    background-color: {t.action_primary_bg};
+    border-color: {t.action_primary_border};
 }}
 
 QFrame#fontTextInputFrame QToolButton#btnAddText:pressed {{
-    background-color: {t.accent_pressed};
+    background-color: {t.action_primary_pressed};
 }}
 
 QFrame#fontTextInputFrame QToolButton#btnAddText:disabled {{
     background-color: transparent;
     border-color: transparent;
-    opacity: 0.35;
+    color: {t.text_disabled};
 }}
 
 /* Sidebar Frame & Navigation */
 QFrame#sidebarFrame {{
     background-color: {t.bg_surface};
     border-right: 1px solid {t.border_medium};
+}}
+
+QScrollArea#sidebarScrollArea,
+QScrollArea#sidebarScrollArea > QWidget,
+QScrollArea#sidebarScrollArea > QWidget > QWidget,
+QWidget#sidebarItemsContainer {{
+    background-color: transparent;
+    background: transparent;
+    border: none;
 }}
 
 QListWidget, QTreeWidget {{
@@ -438,8 +682,8 @@ QTreeWidget::item:hover {{
 }}
 
 QTreeWidget::item:selected {{
-    background-color: {t.accent};
-    color: {t.text_on_accent};
+    background-color: {t.bg_surface_selected};
+    color: {t.action_primary_bg};
     font-weight: 600;
 }}
 
@@ -449,7 +693,11 @@ QFrame#aiPanelFrame {{
     border-left: 1px solid {t.border_medium};
 }}
 
-/* Standard Push Buttons */
+/* =========================================================================
+   Buttons: Primary, Secondary, Destructive, and Standard
+   ========================================================================= */
+
+/* Standard Neutral Button */
 QPushButton {{
     background-color: {t.bg_surface_hover};
     color: {t.text_primary};
@@ -466,13 +714,142 @@ QPushButton:hover {{
 }}
 
 QPushButton:pressed {{
-    background-color: {t.accent_pressed};
+    background-color: {t.action_primary_pressed};
     color: {t.text_on_accent};
 }}
 
 QPushButton:focus {{
     border: 1.5px solid {t.border_focus};
     outline: none;
+}}
+
+QPushButton:disabled {{
+    background-color: {t.bg_disabled};
+    color: {t.text_disabled};
+    border: 1px solid {t.border_disabled};
+}}
+
+/* Primary Action Button (High Visual Hierarchy) */
+QPushButton#primaryButton,
+QPushButton.primary {{
+    background-color: {t.action_primary_bg};
+    color: {t.action_primary_text};
+    border: 1px solid {t.action_primary_border};
+    font-weight: 600;
+    border-radius: {UI.RADIUS_MD}px;
+    padding: 5px 14px;
+}}
+
+QPushButton#primaryButton:hover,
+QPushButton.primary:hover {{
+    background-color: {t.action_primary_hover};
+    border-color: {t.action_primary_border};
+}}
+
+QPushButton#primaryButton:pressed,
+QPushButton.primary:pressed {{
+    background-color: {t.action_primary_pressed};
+}}
+
+QPushButton#primaryButton:disabled,
+QPushButton.primary:disabled {{
+    background-color: {t.bg_disabled};
+    color: {t.text_disabled};
+    border: 1px solid {t.border_disabled};
+}}
+
+QPushButton#primaryButton::menu-indicator,
+QPushButton.primary::menu-indicator {{
+    image: none;
+    width: 0px;
+    height: 0px;
+    margin: 0px;
+    padding: 0px;
+}}
+
+/* Secondary Action Button (Calm, Professional) */
+QPushButton#secondaryButton,
+QPushButton.secondary {{
+    background-color: {t.action_secondary_bg};
+    color: {t.action_secondary_text};
+    border: 1px solid {t.action_secondary_border};
+    font-weight: 500;
+    border-radius: {UI.RADIUS_MD}px;
+    padding: 5px 12px;
+}}
+
+QPushButton#secondaryButton:hover,
+QPushButton.secondary:hover {{
+    background-color: {t.action_secondary_hover};
+    border-color: {t.border_focus};
+}}
+
+QPushButton#secondaryButton:pressed,
+QPushButton.secondary:pressed {{
+    background-color: {t.action_secondary_pressed};
+}}
+
+QPushButton#secondaryButton:disabled,
+QPushButton.secondary:disabled {{
+    background-color: {t.bg_disabled};
+    color: {t.text_disabled};
+    border: 1px solid {t.border_disabled};
+}}
+
+/* Destructive / Danger Button (Delete, Discard) */
+QPushButton#dangerButton,
+QPushButton.danger {{
+    background-color: {t.danger};
+    color: {t.danger_text};
+    border: 1px solid {t.danger_border};
+    font-weight: 600;
+    border-radius: {UI.RADIUS_MD}px;
+    padding: 5px 12px;
+}}
+
+QPushButton#dangerButton:hover,
+QPushButton.danger:hover {{
+    background-color: {t.danger_hover};
+    border-color: {t.danger_hover};
+}}
+
+QPushButton#dangerButton:pressed,
+QPushButton.danger:pressed {{
+    background-color: {t.danger_pressed};
+}}
+
+QPushButton#dangerButton:disabled,
+QPushButton.danger:disabled {{
+    background-color: {t.bg_disabled};
+    color: {t.text_disabled};
+    border: 1px solid {t.border_disabled};
+}}
+
+/* AI Action Preset Buttons */
+QPushButton#aiActionButton {{
+    background-color: {t.bg_surface_elevated};
+    color: {t.text_primary};
+    border: 1px solid {t.border_medium};
+    border-radius: {UI.RADIUS_MD}px;
+    padding: 6px 10px;
+    text-align: left;
+    font-size: 12px;
+}}
+
+QPushButton#aiActionButton:hover {{
+    background-color: {t.bg_surface_selected};
+    border-color: {t.border_focus};
+    color: {t.text_primary};
+}}
+
+QPushButton#aiActionButton:pressed {{
+    background-color: {t.bg_surface_active};
+}}
+
+QPushButton#aiActionButton:disabled {{
+    background-color: {t.bg_disabled};
+    color: {t.text_disabled};
+    border-color: {t.border_disabled};
 }}
 
 /* Checkboxes */
@@ -496,42 +873,16 @@ QCheckBox::indicator:hover {{
 }}
 
 QCheckBox::indicator:checked {{
-    background-color: {t.accent};
-    border-color: {t.accent_border};
+    background-color: {t.action_primary_bg};
+    border-color: {t.action_primary_border};
 }}
 
-QPushButton#primaryButton {{
-    background-color: {t.accent};
-    color: {t.text_on_accent};
-    border: 1px solid {t.accent_border};
-    font-weight: 600;
+QCheckBox::indicator:disabled {{
+    background-color: {t.bg_disabled};
+    border-color: {t.border_disabled};
 }}
 
-QPushButton#primaryButton:hover {{
-    background-color: {t.accent_hover};
-}}
-
-QPushButton#primaryButton:pressed {{
-    background-color: {t.accent_pressed};
-}}
-
-QPushButton#aiActionButton {{
-    background-color: {t.bg_surface_elevated};
-    color: {t.text_primary};
-    border: 1px solid {t.border_medium};
-    border-radius: {UI.RADIUS_MD}px;
-    padding: 6px 10px;
-    text-align: left;
-    font-size: 12px;
-}}
-
-QPushButton#aiActionButton:hover {{
-    background-color: {t.accent_subtle};
-    border-color: {t.accent_border};
-    color: {t.text_primary};
-}}
-
-/* Input Fields: Unified 30px height */
+/* Input Fields */
 QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
     background-color: {t.bg_input};
     color: {t.text_primary};
@@ -540,6 +891,8 @@ QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
     padding: 4px 8px;
     font-size: 12px;
     height: {UI.INPUT_HEIGHT}px;
+    selection-background-color: {t.selection_bg};
+    selection-color: {t.selection_text};
 }}
 
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
@@ -549,10 +902,16 @@ QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
 
 QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
     border: 1.5px solid {t.border_focus};
-    background-color: {t.bg_input_hover};
+    background-color: {t.bg_input_focus};
 }}
 
-/* Comboboxes: Clean modern input style with natural dropdown chevron (no box background) */
+QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
+    background-color: {t.bg_disabled};
+    color: {t.text_disabled};
+    border-color: {t.border_disabled};
+}}
+
+/* Comboboxes */
 QComboBox, QFontComboBox {{
     background-color: {t.bg_input};
     color: {t.text_primary};
@@ -575,10 +934,16 @@ QComboBox:hover, QFontComboBox:hover {{
 QComboBox:focus, QFontComboBox:focus,
 QComboBox:on, QFontComboBox:on {{
     border: 1.5px solid {t.border_focus};
-    background-color: {t.bg_input_hover};
+    background-color: {t.bg_input_focus};
 }}
 
-/* Main Dropdown Chevron: Clean natural icon with NO background box or separator line */
+QComboBox:disabled, QFontComboBox:disabled {{
+    background-color: {t.bg_disabled};
+    color: {t.text_disabled};
+    border-color: {t.border_disabled};
+}}
+
+/* Main Dropdown Chevron */
 QComboBox::drop-down, QFontComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;
@@ -586,14 +951,6 @@ QComboBox::drop-down, QFontComboBox::drop-down {{
     right: 4px;
     border: none;
     background: transparent;
-    background-color: transparent;
-}}
-
-QComboBox::drop-down:hover, QFontComboBox::drop-down:hover,
-QComboBox:hover::drop-down, QFontComboBox:hover::drop-down {{
-    border: none;
-    background: transparent;
-    background-color: transparent;
 }}
 
 QComboBox::down-arrow, QFontComboBox::down-arrow {{
@@ -602,12 +959,12 @@ QComboBox::down-arrow, QFontComboBox::down-arrow {{
     height: 8px;
     border-left: 4px solid transparent;
     border-right: 4px solid transparent;
-    border-top: 5px solid #0ea5e9;
+    border-top: 5px solid {t.text_secondary};
 }}
 
 QComboBox:hover::down-arrow, QFontComboBox:hover::down-arrow,
 QComboBox::down-arrow:hover, QFontComboBox::down-arrow:hover {{
-    border-top-color: #0ea5e9;
+    border-top-color: {t.border_focus};
 }}
 
 /* Popup menu items */
@@ -617,8 +974,8 @@ QComboBox QAbstractItemView, QFontComboBox QAbstractItemView {{
     border-radius: {UI.RADIUS_LG}px;
     padding: 4px;
     color: {t.text_primary};
-    selection-background-color: {t.accent};
-    selection-color: {t.text_on_accent};
+    selection-background-color: {t.bg_surface_selected};
+    selection-color: {t.action_primary_bg};
     outline: none;
 }}
 
@@ -630,11 +987,10 @@ QComboBox QAbstractItemView::item, QFontComboBox QAbstractItemView::item {{
 
 QComboBox QAbstractItemView::item:hover, QFontComboBox QAbstractItemView::item:hover,
 QComboBox QAbstractItemView::item:selected, QFontComboBox QAbstractItemView::item:selected {{
-    background-color: {t.accent};
-    color: {t.text_on_accent};
+    background-color: {t.bg_surface_selected};
+    color: {t.action_primary_bg};
 }}
 
-/* Hide any horizontal scrollbar on combobox popups */
 QComboBox QAbstractItemView QScrollBar:horizontal,
 QFontComboBox QAbstractItemView QScrollBar:horizontal {{
     height: 0px;
@@ -643,7 +999,7 @@ QFontComboBox QAbstractItemView QScrollBar:horizontal {{
     background: transparent;
 }}
 
-/* Font size control shares the font-family picker's bordered capsule style. */
+/* Font size widget */
 QWidget#fontSizeWidget {{
     background-color: {t.bg_input};
     border: 1px solid {t.border_medium};
@@ -671,15 +1027,14 @@ QToolButton#btnFontBig, QToolButton#btnFontSmall {{
 }}
 
 QToolButton#btnFontBig:hover, QToolButton#btnFontSmall:hover {{
-    background-color: {t.accent_subtle};
-    color: #0ea5e9;
+    background-color: {t.bg_surface_selected};
+    color: {t.info};
 }}
 
 QToolButton#btnFontBig:pressed, QToolButton#btnFontSmall:pressed {{
     background-color: {t.bg_surface_active};
 }}
 
-/* Clean Single-Row Font Size Control */
 QSpinBox#fontSizeSpinBox,
 QComboBox#fontSizeSpinBox {{
     background-color: transparent;
@@ -705,7 +1060,6 @@ QComboBox#fontSizeSpinBox::drop-down {{
     width: 14px;
     border: none;
     background: transparent;
-    background-color: transparent;
 }}
 
 QComboBox#fontSizeSpinBox::down-arrow {{
@@ -715,29 +1069,21 @@ QComboBox#fontSizeSpinBox::down-arrow {{
     border: none;
 }}
 
-QComboBox#fontSizeSpinBox:hover::down-arrow {{
-    image: none;
-    border: none;
-}}
-
 /* Document Canvas & Paper Card */
-QScrollArea#documentScrollArea {{
+QGraphicsView#documentCanvasView {{
     background-color: transparent;
     border: none;
 }}
 
-QScrollArea#documentScrollArea > QWidget > QWidget {{
-    background: transparent;
-}}
-
 QFrame#pageCard {{
-    background-color: {t.bg_page};
-    border: 1px solid {t.border_page};
-    border-radius: 2px;
+    background-color: transparent;
+    background: transparent;
+    border: none;
 }}
 
 QTextEdit#documentEditor {{
-    background-color: {t.bg_page};
+    background-color: transparent;
+    background: transparent;
     color: #1e293b;
     border: none;
     border-radius: 0px;
@@ -749,27 +1095,29 @@ QTextEdit#documentEditor {{
 
 /* Menus & Context Menus */
 QMenu {{
-    background-color: {t.bg_surface};
+    background-color: {t.bg_surface_elevated};
     color: {t.text_primary};
     border: 1px solid {t.border_medium};
-    border-radius: {UI.RADIUS_LG}px;
-    padding: 4px;
+    border-radius: 10px;
+    padding: 6px;
 }}
 
 QMenu::item {{
-    padding: 6px 24px 6px 12px;
+    padding: 6px 14px;
+    margin: 1px 2px;
     border-radius: {UI.RADIUS_SM}px;
     font-size: 12px;
+    text-align: left;
 }}
 
 QMenu::item:selected {{
-    background-color: {t.accent};
-    color: {t.text_on_accent};
+    background-color: {t.bg_surface_hover};
+    color: {t.text_primary};
 }}
 
 QMenu::separator {{
     height: 1px;
-    background-color: {t.border_medium};
+    background-color: {t.border_subtle};
     margin: 4px 6px;
 }}
 
@@ -787,7 +1135,7 @@ QSplitter::handle:vertical {{
 }}
 
 QSplitter::handle:hover {{
-    background-color: {t.accent};
+    background-color: {t.border_focus};
 }}
 
 /* Status Bar */

@@ -1,4 +1,3 @@
-from pathlib import Path
 from PyQt6.QtGui import QTextDocument, QPageSize, QPageLayout
 from PyQt6.QtCore import QMarginsF
 from PyQt6.QtPrintSupport import QPrinter
