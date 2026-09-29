@@ -6,9 +6,9 @@ import shutil
 from PyQt6.QtWidgets import (
     QWidget, QFrame, QHBoxLayout, QVBoxLayout, QLabel, QLineEdit,
     QToolButton, QMenu, QWidgetAction, QListWidget, QListWidgetItem,
-    QPushButton, QFileDialog, QMessageBox
+    QPushButton, QFileDialog, QMessageBox, QApplication
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QSize, QPoint, QEvent
+from PyQt6.QtCore import Qt, pyqtSignal, QSize, QPoint, QEvent, QTimer
 from PyQt6.QtGui import (
     QFont, QFontDatabase, QTextCharFormat, QTextCursor, QColor, QIcon
 )
@@ -18,6 +18,28 @@ from app.ui.style import get_tokens
 from app.config import CONFIG_DIR
 
 LOCAL_FONTS_DIR = CONFIG_DIR / "fonts"
+
+
+def load_local_fonts() -> List[str]:
+    """Loads all local custom fonts from ~/.skynotes/fonts into QFontDatabase."""
+    LOCAL_FONTS_DIR.mkdir(parents=True, exist_ok=True)
+    loaded_families: List[str] = []
+    for font_path in LOCAL_FONTS_DIR.iterdir():
+        if font_path.is_file() and font_path.suffix.lower() in {".ttf", ".otf", ".ttc", ".otc"}:
+            try:
+                dest_str = str(font_path.resolve()).replace("\\", "/")
+                fid = QFontDatabase.addApplicationFont(dest_str)
+                if fid < 0:
+                    with open(font_path, "rb") as f:
+                        fid = QFontDatabase.addApplicationFontFromData(f.read())
+                if fid >= 0:
+                    fams = QFontDatabase.applicationFontFamilies(fid)
+                    for fam in fams:
+                        if fam not in loaded_families:
+                            loaded_families.append(fam)
+            except Exception as e:
+                print(f"[FontManager] Error loading local font {font_path.name}: {e}")
+    return loaded_families
 
 
 # Curated popular modern fonts given priority at the top of the list
@@ -140,10 +162,7 @@ class FontPopoverContent(QWidget):
 
     def _populate_fonts(self):
         """Discovers system scalable fonts, placing curated modern fonts at the top."""
-        LOCAL_FONTS_DIR.mkdir(parents=True, exist_ok=True)
-        for font_path in LOCAL_FONTS_DIR.iterdir():
-            if font_path.is_file() and font_path.suffix.lower() in {".ttf", ".otf", ".ttc", ".otc"}:
-                QFontDatabase.addApplicationFont(str(font_path))
+        load_local_fonts()
 
         try:
             system_fonts = QFontDatabase.families()
@@ -170,34 +189,63 @@ class FontPopoverContent(QWidget):
         self._refresh_list(self._all_fonts)
 
     def _add_local_font(self):
+        # 1. Resolve top-level window for dialog parenting before closing popover
+        popover_menu = self.window()
+        top_window = None
+        if popover_menu and hasattr(popover_menu, "parent") and popover_menu.parent():
+            top_window = popover_menu.parent().window()
+        if not top_window:
+            top_window = QApplication.activeWindow()
+
+        # 2. Close popover menu immediately so it releases modal grab and doesn't abort the native dialog
+        if popover_menu and hasattr(popover_menu, "close"):
+            popover_menu.close()
+
+        # 3. Open native dialog slightly deferred so QMenu event loop terminates completely
+        QTimer.singleShot(50, lambda: self._open_font_file_dialog(top_window))
+
+    def _open_font_file_dialog(self, parent_window):
         font_path, _ = QFileDialog.getOpenFileName(
-            self,
+            parent_window,
             "Add a local font to Skynotes",
             str(Path.home()),
-            "Font files (*.ttf *.otf *.ttc *.otc)"
+            "Font files (*.ttf *.otf *.ttc *.otc);;All files (*.*)"
         )
         if not font_path:
             return
 
         source = Path(font_path)
+        if not source.exists() or not source.is_file():
+            return
+
         LOCAL_FONTS_DIR.mkdir(parents=True, exist_ok=True)
         destination = LOCAL_FONTS_DIR / source.name
-        suffix = 2
-        while destination.exists() and destination.resolve() != source.resolve():
-            destination = LOCAL_FONTS_DIR / f"{source.stem} ({suffix}){source.suffix}"
-            suffix += 1
 
         try:
             if destination.resolve() != source.resolve():
                 shutil.copy2(source, destination)
 
-            font_id = QFontDatabase.addApplicationFont(str(destination))
+            dest_str = str(destination.resolve()).replace("\\", "/")
+            font_id = QFontDatabase.addApplicationFont(dest_str)
+            if font_id < 0:
+                with open(destination, "rb") as f:
+                    font_id = QFontDatabase.addApplicationFontFromData(f.read())
+
             families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+
+            if not families:
+                # Fallback: check all families in database for matching name
+                all_fams = QFontDatabase.families()
+                stem = source.stem.replace("-", " ").replace("_", " ")
+                matching = [f for f in all_fams if f.lower() == stem.lower() or f.lower().startswith(source.stem.lower())]
+                if matching:
+                    families = matching
+
             if not families:
                 if destination.resolve() != source.resolve():
                     destination.unlink(missing_ok=True)
                 QMessageBox.warning(
-                    self,
+                    parent_window,
                     "Font could not be added",
                     "Skynotes could not read this font file. Choose a valid TTF, OTF, TTC, or OTC file."
                 )
@@ -210,8 +258,12 @@ class FontPopoverContent(QWidget):
             self.current_font = families[0]
             self._refresh_list(self._all_fonts)
             self.font_selected.emit(families[0])
-        except OSError as exc:
-            QMessageBox.warning(self, "Could not add font", str(exc))
+
+            if parent_window and hasattr(parent_window, "status_bar") and parent_window.status_bar:
+                parent_window.status_bar.showMessage(f"Font '{families[0]}' added and selected.", 3000)
+
+        except Exception as exc:
+            QMessageBox.warning(parent_window, "Could not add font", str(exc))
 
     def _refresh_list(self, fonts: List[str]):
         self.font_list.clear()

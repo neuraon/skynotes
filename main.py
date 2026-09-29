@@ -15,6 +15,10 @@ def main():
     app.setApplicationName("Skynotes by Neuraon")
     app.setOrganizationName("Neuraon")
 
+    # Load any local custom fonts into the application font database
+    from app.ui.font_text_widget import load_local_fonts
+    load_local_fonts()
+
     window = MainWindow()
     window.show()
     window.raise_()
