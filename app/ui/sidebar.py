@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QToolButton,
     QMenu, QMessageBox, QLabel, QFrame, QScrollArea, QDialog,
-    QTreeWidget, QTreeWidgetItem, QToolTip
+    QTreeWidget, QTreeWidgetItem, QToolTip, QApplication
 )
-from PyQt6.QtCore import pyqtSignal, Qt, QSize, QPoint, QMimeData, QTimer
+from PyQt6.QtCore import pyqtSignal, Qt, QSize, QPoint, QMimeData, QTimer, QEvent
 from PyQt6.QtGui import QIcon, QAction, QDrag, QPixmap, QPainter, QColor, QFont, QKeySequence
 
 from app.core.storage import storage
@@ -72,9 +72,17 @@ class ElidedLabel(QLabel):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self.double_clicked.emit()
-            event.accept()
-            return
+            metrics = self.fontMetrics()
+            text_width = metrics.horizontalAdvance(self.text())
+            # Only trigger rename if double-clicked directly within the filename text boundary
+            if event.pos().x() <= text_width + 8:
+                self.double_clicked.emit()
+                event.accept()
+                return
+            else:
+                # Outside text boundary: ignore so it bubbles to parent FileItemWidget to open
+                event.ignore()
+                return
         super().mouseDoubleClickEvent(event)
 
     def _update_elided_text(self):
@@ -95,15 +103,15 @@ class InlineRenameEdit(QLineEdit):
         self._is_finishing = False
         self.setFrame(False)
         self._apply_style()
-        self.selectAll()
 
-    def _apply_style(self):
+    def _apply_style(self, error: bool = False):
         tokens = get_tokens(self.theme)
+        border_color = tokens.danger if error else tokens.accent
         self.setStyleSheet(f"""
             QLineEdit {{
                 background-color: {tokens.bg_input};
                 color: {tokens.text_primary};
-                border: 1.5px solid {tokens.accent};
+                border: 1.5px solid {border_color};
                 border-radius: 4px;
                 padding: 2px 6px;
                 min-height: 20px;
@@ -389,16 +397,27 @@ class BreadcrumbSegment(QFrame):
         if event.mimeData().hasFormat(MIME_TYPE_ITEM):
             try:
                 data = json.loads(bytes(event.mimeData().data(MIME_TYPE_ITEM)).decode("utf-8"))
-                item_type = data.get("type")
-                item_id = data.get("id")
-                if item_type == "note":
-                    storage.move_note(item_id, self.folder_id)
+                drag_items = data.get("items", [])
+                if not drag_items:
+                    drag_type = data.get("type")
+                    drag_id = data.get("id")
+                    if drag_type and drag_id is not None:
+                        drag_items = [(drag_type, drag_id)]
+
+                moved_any = False
+                for item_type, item_id in drag_items:
+                    if item_type == "note":
+                        storage.move_note(item_id, self.folder_id)
+                        moved_any = True
+                    elif item_type == "folder":
+                        if item_id != self.folder_id and not storage.is_descendant_folder(item_id, self.folder_id):
+                            if storage.move_folder(item_id, self.folder_id):
+                                moved_any = True
+                if moved_any:
                     event.acceptProposedAction()
                     self.item_dropped.emit(self.folder_id)
-                elif item_type == "folder":
-                    if storage.move_folder(item_id, self.folder_id):
-                        event.acceptProposedAction()
-                        self.item_dropped.emit(self.folder_id)
+                else:
+                    event.ignore()
             except Exception:
                 event.ignore()
 
@@ -490,8 +509,8 @@ class BreadcrumbBar(QFrame):
 class FileItemWidget(QFrame):
     """Interactive row widget representing a folder or note with inline rename, distinct colors, and drag & drop."""
 
-    selected = pyqtSignal(str, int)          # item_type, item_id
-    open_requested = pyqtSignal(str, int)    # item_type, item_id
+    selected = pyqtSignal(str, int, bool, bool)  # item_type, item_id, ctrl_pressed, shift_pressed
+    open_requested = pyqtSignal(str, int)        # item_type, item_id
     delete_requested = pyqtSignal(str, int, str)
     duplicate_requested = pyqtSignal(str, int)
     move_requested = pyqtSignal(str, int)
@@ -503,6 +522,7 @@ class FileItemWidget(QFrame):
         self,
         item_type: str,            # "folder" or "note"
         data: dict,
+        is_selected: bool = False,
         is_active: bool = False,
         parent_folder_id: Optional[int] = None,
         theme: str = "dark",
@@ -513,6 +533,7 @@ class FileItemWidget(QFrame):
         self.item_type = item_type
         self.data = data
         self.item_id = data["id"]
+        self.is_selected = is_selected
         self.is_active = is_active
         self.parent_folder_id = parent_folder_id
         self.theme = theme
@@ -522,7 +543,6 @@ class FileItemWidget(QFrame):
         self.is_renaming = False
         self.edit_rename: Optional[InlineRenameEdit] = None
         self._drag_start_pos: Optional[QPoint] = None
-        self._click_timer: Optional[QTimer] = None
 
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -535,6 +555,12 @@ class FileItemWidget(QFrame):
 
     def get_title(self) -> str:
         return self.data["name"] if self.item_type == "folder" else self.data["title"]
+
+    def parent_sidebar(self) -> Optional["NotesSidebar"]:
+        curr = self.parent()
+        while curr and not isinstance(curr, NotesSidebar):
+            curr = curr.parent()
+        return curr
 
     def _init_ui(self):
         self.layout_row = QHBoxLayout(self)
@@ -591,29 +617,42 @@ class FileItemWidget(QFrame):
         self.btn_more.clicked.connect(self._show_options_menu)
         self.layout_row.addWidget(self.btn_more)
 
+    def set_selected(self, selected: bool):
+        if self.is_selected != selected:
+            self.is_selected = selected
+            self.update_style()
+
     def set_active(self, active: bool):
-        self.is_active = active
-        self.update_style()
+        if self.is_active != active:
+            self.is_active = active
+            self.update_style()
 
     def update_style(self):
         tokens = get_tokens(self.theme)
 
+        # Consistent 1px border and 3px border-left to eliminate layout shift across all states
         if self.is_drop_target:
             bg = tokens.accent_subtle
-            border = f"2px dashed {tokens.accent}"
-            border_left = border
-        elif self.is_active:
+            border = f"1px dashed {tokens.accent}"
+            border_left = f"3px solid {tokens.accent}"
+        elif self.is_selected:
             bg = tokens.accent_subtle
             border = f"1px solid {tokens.accent_border}"
-            border_left = f"3.5px solid {tokens.accent}"
+            border_left = f"3px solid {tokens.accent}"
+        elif self.is_active:
+            bg = "transparent"
+            border = "1px solid transparent"
+            border_left = f"3px solid {tokens.border_focus}"
         elif self.is_hovered:
             bg = tokens.bg_surface_hover
-            border = f"1px solid {tokens.border_medium}"
-            border_left = border
+            border = "1px solid transparent"
+            border_left = "3px solid transparent"
         else:
             bg = "transparent"
             border = "1px solid transparent"
-            border_left = border
+            border_left = "3px solid transparent"
+
+        focus_ring = f"outline: 1.5px solid {tokens.border_focus};" if self.hasFocus() else "outline: none;"
 
         self.setStyleSheet(f"""
             QFrame#fileItemWidget {{
@@ -621,6 +660,7 @@ class FileItemWidget(QFrame):
                 border: {border};
                 border-left: {border_left};
                 border-radius: {UI.RADIUS_MD}px;
+                {focus_ring}
             }}
             QToolButton {{
                 background-color: transparent;
@@ -634,12 +674,12 @@ class FileItemWidget(QFrame):
             }}
         """)
 
-        # Icon colors from design tokens
+        # Icon colors
         icon_size = 15
         if self.item_type == "folder":
             self.lbl_icon.setPixmap(get_fa_icon("folder", self.theme, icon_size, custom_color=tokens.folder_icon).pixmap(icon_size, icon_size))
         else:
-            note_color = tokens.note_active_icon if self.is_active else tokens.note_icon
+            note_color = tokens.note_active_icon if (self.is_active or self.is_selected) else tokens.note_icon
             self.lbl_icon.setPixmap(get_fa_icon("file", self.theme, icon_size, custom_color=note_color).pixmap(icon_size, icon_size))
 
         if hasattr(self, "lbl_pin"):
@@ -647,7 +687,11 @@ class FileItemWidget(QFrame):
 
         self.btn_more.setIcon(get_fa_icon("ellipsis_vertical", self.theme, 12, custom_color=tokens.text_muted))
 
-        if self.is_active:
+        if self.is_selected:
+            title_color = tokens.action_primary_bg if self.theme == "light" else "#ffffff"
+            title_weight = "600"
+            sub_color = tokens.text_primary if self.theme == "light" else "#cbd5e1"
+        elif self.is_active:
             title_color = tokens.action_primary_bg
             title_weight = "600"
             sub_color = tokens.text_secondary
@@ -672,45 +716,59 @@ class FileItemWidget(QFrame):
         self.update_style()
         super().leaveEvent(event)
 
+    def focusInEvent(self, event):
+        self.update_style()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.update_style()
+        super().focusOutEvent(event)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_start_pos = event.pos()
-            self.selected.emit(self.item_type, self.item_id)
+            modifiers = event.modifiers()
+            ctrl = bool(modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier))
+            shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+            self.selected.emit(self.item_type, self.item_id, ctrl, shift)
+            self.setFocus()
+            event.accept()
         elif event.button() == Qt.MouseButton.RightButton:
+            if not self.is_selected:
+                self.selected.emit(self.item_type, self.item_id, False, False)
             self._show_options_menu(event.globalPosition().toPoint())
-        super().mousePressEvent(event)
+            event.accept()
+        else:
+            super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            if self._click_timer and self._click_timer.isActive():
-                self._click_timer.stop()
-            self.start_rename()
+            # Double-clicking anywhere on the item opens it (unless on filename text which renames)
+            self.open_requested.emit(self.item_type, self.item_id)
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and not self.is_renaming:
-            if self.item_type == "folder":
-                # Start short 220ms timer so double-click can cleanly rename without navigating away
-                if not hasattr(self, "_click_timer") or self._click_timer is None:
-                    self._click_timer = QTimer(self)
-                    self._click_timer.setSingleShot(True)
-                    self._click_timer.timeout.connect(self._on_single_click_timeout)
-                self._click_timer.start(220)
-            else:
-                self.open_requested.emit(self.item_type, self.item_id)
+        # Single click selection happens on mousePressEvent; do NOT open or rename on release
         super().mouseReleaseEvent(event)
 
-    def _on_single_click_timeout(self):
-        if not self.is_renaming:
-            self.open_requested.emit(self.item_type, self.item_id)
-
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_F2:
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.open_requested.emit(self.item_type, self.item_id)
+            event.accept()
+            return
+        elif key == Qt.Key.Key_F2:
             self.start_rename()
             event.accept()
             return
+
+        sidebar = self.parent_sidebar()
+        if sidebar:
+            sidebar.keyPressEvent(event)
+            if event.isAccepted():
+                return
         super().keyPressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -719,10 +777,16 @@ class FileItemWidget(QFrame):
         if (event.pos() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
             return
 
-        # Start Drag & Drop
+        # Start Drag & Drop with multi-selection support
         drag = QDrag(self)
         mime_data = QMimeData()
-        payload = json.dumps({"type": self.item_type, "id": self.item_id})
+        sidebar = self.parent_sidebar()
+        if sidebar and (self.item_type, self.item_id) in sidebar.selected_items:
+            drag_items = list(sidebar.selected_items)
+        else:
+            drag_items = [(self.item_type, self.item_id)]
+
+        payload = json.dumps({"items": drag_items, "type": self.item_type, "id": self.item_id})
         mime_data.setData(MIME_TYPE_ITEM, payload.encode("utf-8"))
         drag.setMimeData(mime_data)
 
@@ -744,12 +808,16 @@ class FileItemWidget(QFrame):
             return
         try:
             data = json.loads(bytes(event.mimeData().data(MIME_TYPE_ITEM)).decode("utf-8"))
-            drag_type = data.get("type")
-            drag_id = data.get("id")
+            drag_items = data.get("items", [])
+            if not drag_items:
+                drag_type = data.get("type")
+                drag_id = data.get("id")
+                if drag_type and drag_id is not None:
+                    drag_items = [(drag_type, drag_id)]
 
             # Cannot drop folder into itself or its descendants
-            if drag_type == "folder":
-                if drag_id == self.item_id or storage.is_descendant_folder(drag_id, self.item_id):
+            for d_type, d_id in drag_items:
+                if d_type == "folder" and (d_id == self.item_id or storage.is_descendant_folder(d_id, self.item_id)):
                     event.ignore()
                     return
 
@@ -771,17 +839,28 @@ class FileItemWidget(QFrame):
             return
         try:
             data = json.loads(bytes(event.mimeData().data(MIME_TYPE_ITEM)).decode("utf-8"))
-            drag_type = data.get("type")
-            drag_id = data.get("id")
+            drag_items = data.get("items", [])
+            if not drag_items:
+                drag_type = data.get("type")
+                drag_id = data.get("id")
+                if drag_type and drag_id is not None:
+                    drag_items = [(drag_type, drag_id)]
 
-            if drag_type == "note":
-                storage.move_note(drag_id, self.item_id)
+            moved_any = False
+            for d_type, d_id in drag_items:
+                if d_type == "note":
+                    storage.move_note(d_id, self.item_id)
+                    moved_any = True
+                elif d_type == "folder":
+                    if d_id != self.item_id and not storage.is_descendant_folder(d_id, self.item_id):
+                        if storage.move_folder(d_id, self.item_id):
+                            moved_any = True
+
+            if moved_any:
                 event.acceptProposedAction()
                 self.item_moved.emit()
-            elif drag_type == "folder":
-                if storage.move_folder(drag_id, self.item_id):
-                    event.acceptProposedAction()
-                    self.item_moved.emit()
+            else:
+                event.ignore()
         except Exception:
             event.ignore()
 
@@ -789,19 +868,24 @@ class FileItemWidget(QFrame):
         """Replaces label with inline QLineEdit for inline rename."""
         if self.is_renaming:
             return
-        if hasattr(self, "_click_timer") and self._click_timer and self._click_timer.isActive():
-            self._click_timer.stop()
 
         self.is_renaming = True
         self.lbl_title.setVisible(False)
         self.btn_more.setVisible(False)
 
-        self.edit_rename = InlineRenameEdit(self.get_title(), self.theme, self)
+        current_title = self.get_title()
+        self.edit_rename = InlineRenameEdit(current_title, self.theme, self)
         self.edit_rename.committed.connect(self._on_rename_commit)
         self.edit_rename.cancelled.connect(self._on_rename_cancel)
         self.info_box.insertWidget(0, self.edit_rename)
         self.edit_rename.setFocus()
-        QTimer.singleShot(0, self.edit_rename.selectAll)
+
+        # Preserve file extension selection if appropriate
+        if "." in current_title and not current_title.startswith("."):
+            dot_idx = current_title.rfind(".")
+            self.edit_rename.setSelection(0, dot_idx)
+        else:
+            self.edit_rename.selectAll()
 
     def _on_rename_commit(self, new_name: str):
         if not self.is_renaming:
@@ -811,15 +895,16 @@ class FileItemWidget(QFrame):
         current_name = self.get_title()
 
         if not new_name:
+            if hasattr(self, "edit_rename") and self.edit_rename:
+                self.edit_rename._apply_style(error=True)
+                self.edit_rename.selectAll()
+                self.edit_rename.setFocus()
+                self.edit_rename._is_finishing = False
             QToolTip.showText(
                 self.mapToGlobal(QPoint(0, self.height())),
                 "Name cannot be empty.",
                 self
             )
-            if hasattr(self, "edit_rename") and self.edit_rename:
-                self.edit_rename.selectAll()
-                self.edit_rename.setFocus()
-                self.edit_rename._is_finishing = False
             return
 
         if new_name == current_name:
@@ -829,29 +914,31 @@ class FileItemWidget(QFrame):
         # Check duplicate name in same parent
         if self.item_type == "folder":
             if storage.folder_name_exists(new_name, parent_id=self.parent_folder_id, exclude_id=self.item_id):
+                if hasattr(self, "edit_rename") and self.edit_rename:
+                    self.edit_rename._apply_style(error=True)
+                    self.edit_rename.selectAll()
+                    self.edit_rename.setFocus()
+                    self.edit_rename._is_finishing = False
                 QToolTip.showText(
                     self.mapToGlobal(QPoint(0, self.height())),
                     f"A folder named '{new_name}' already exists in this folder.",
                     self
                 )
-                if hasattr(self, "edit_rename") and self.edit_rename:
-                    self.edit_rename.selectAll()
-                    self.edit_rename.setFocus()
-                    self.edit_rename._is_finishing = False
                 return
             storage.rename_folder(self.item_id, new_name)
             self.data["name"] = new_name
         else:
             if storage.note_title_exists(new_name, folder_id=self.parent_folder_id, exclude_id=self.item_id):
+                if hasattr(self, "edit_rename") and self.edit_rename:
+                    self.edit_rename._apply_style(error=True)
+                    self.edit_rename.selectAll()
+                    self.edit_rename.setFocus()
+                    self.edit_rename._is_finishing = False
                 QToolTip.showText(
                     self.mapToGlobal(QPoint(0, self.height())),
                     f"A note named '{new_name}' already exists in this folder.",
                     self
                 )
-                if hasattr(self, "edit_rename") and self.edit_rename:
-                    self.edit_rename.selectAll()
-                    self.edit_rename.setFocus()
-                    self.edit_rename._is_finishing = False
                 return
             storage.update_note(self.item_id, title=new_name)
             self.data["title"] = new_name
@@ -961,6 +1048,9 @@ class NotesSidebar(QFrame):
 
         self.current_folder_id: Optional[int] = None
         self.current_note_id: Optional[int] = None
+        self.selected_items: list[tuple[str, int]] = []
+        self._anchor_item: Optional[tuple[str, int]] = None
+        self._clipboard: Optional[dict] = None
         self.selected_item: Optional[tuple] = None  # (item_type, item_id)
         self._newly_created_note_id: Optional[int] = None
         self._newly_created_folder_id: Optional[int] = None
@@ -1046,6 +1136,10 @@ class NotesSidebar(QFrame):
         self.items_container.setStyleSheet("background: transparent;")
         self.scroll_area.setWidget(self.items_container)
         main_layout.addWidget(self.scroll_area, 1)
+
+        self.scroll_area.viewport().installEventFilter(self)
+        self.items_container.installEventFilter(self)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def apply_theme(self, theme: str):
         self._current_theme = theme
@@ -1244,9 +1338,11 @@ class NotesSidebar(QFrame):
             layout.addWidget(lbl_f_sec)
 
             for f in folders:
+                is_sel = ("folder", f["id"]) in self.selected_items
                 w = FileItemWidget(
                     item_type="folder",
                     data=f,
+                    is_selected=is_sel,
                     parent_folder_id=self.current_folder_id,
                     theme=self._current_theme,
                     parent=self.items_container
@@ -1261,9 +1357,11 @@ class NotesSidebar(QFrame):
             layout.addWidget(lbl_n_sec)
 
             for n in notes:
+                is_sel = ("note", n["id"]) in self.selected_items
                 w = FileItemWidget(
                     item_type="note",
                     data=n,
+                    is_selected=is_sel,
                     is_active=(n["id"] == self.current_note_id),
                     parent_folder_id=self.current_folder_id,
                     theme=self._current_theme,
@@ -1284,26 +1382,251 @@ class NotesSidebar(QFrame):
         widget.item_moved.connect(self.refresh_items)
         widget.pin_toggled.connect(self._on_pin_toggled)
 
-    def _on_item_selected(self, item_type: str, item_id: int):
-        self.selected_item = (item_type, item_id)
-        if item_type == "note":
-            self.current_note_id = item_id
-            self._sync_active_note_item()
-            self.note_selected.emit(item_id)
+    def _on_item_selected(self, item_type: str, item_id: int, ctrl: bool = False, shift: bool = False):
+        self.select_item(item_type, item_id, ctrl=ctrl, shift=shift)
 
     def _on_item_open_requested(self, item_type: str, item_id: int):
         if item_type == "folder":
             self.navigate_to_folder(item_id)
         else:
             self.current_note_id = item_id
+            self.select_item("note", item_id, ctrl=False, shift=False)
             self._sync_active_note_item()
             self.note_selected.emit(item_id)
 
-    def _sync_active_note_item(self):
-        container = self.items_container
-        for child in container.findChildren(FileItemWidget):
+    def select_item(self, item_type: str, item_id: int, ctrl: bool = False, shift: bool = False):
+        key = (item_type, item_id)
+        all_widgets = self.items_container.findChildren(FileItemWidget)
+        keys_in_order = [(w.item_type, w.item_id) for w in all_widgets]
+
+        if not ctrl and not shift:
+            # Single click selects only this item
+            self.selected_items = [key]
+            self._anchor_item = key
+        elif ctrl and not shift:
+            # Ctrl+click toggles selection
+            if key in self.selected_items:
+                self.selected_items.remove(key)
+            else:
+                self.selected_items.append(key)
+                self._anchor_item = key
+        elif shift:
+            # Shift+click range selection
+            if not self._anchor_item or self._anchor_item not in keys_in_order:
+                self._anchor_item = keys_in_order[0] if keys_in_order else key
+            try:
+                anchor_idx = keys_in_order.index(self._anchor_item)
+                target_idx = keys_in_order.index(key)
+                start = min(anchor_idx, target_idx)
+                end = max(anchor_idx, target_idx)
+                range_keys = keys_in_order[start:end + 1]
+                if ctrl:
+                    for rk in range_keys:
+                        if rk not in self.selected_items:
+                            self.selected_items.append(rk)
+                else:
+                    self.selected_items = range_keys
+            except ValueError:
+                self.selected_items = [key]
+                self._anchor_item = key
+
+        self.selected_item = self.selected_items[0] if self.selected_items else None
+        self._sync_selection_ui()
+
+    def select_all(self):
+        all_widgets = self.items_container.findChildren(FileItemWidget)
+        self.selected_items = [(w.item_type, w.item_id) for w in all_widgets]
+        self.selected_item = self.selected_items[0] if self.selected_items else None
+        self._sync_selection_ui()
+
+    def clear_selection(self):
+        self.selected_items = []
+        self.selected_item = None
+        self._sync_selection_ui()
+
+    def _sync_selection_ui(self):
+        for child in self.items_container.findChildren(FileItemWidget):
+            child.set_selected((child.item_type, child.item_id) in self.selected_items)
             if child.item_type == "note":
                 child.set_active(child.item_id == self.current_note_id)
+
+    def _sync_active_note_item(self):
+        for child in self.items_container.findChildren(FileItemWidget):
+            if child.item_type == "note":
+                child.set_active(child.item_id == self.current_note_id)
+
+    def navigate_selection(self, delta: int, extend_selection: bool = False):
+        all_widgets = self.items_container.findChildren(FileItemWidget)
+        if not all_widgets:
+            return
+
+        keys = [(w.item_type, w.item_id) for w in all_widgets]
+        current_key = self.selected_items[-1] if self.selected_items else None
+
+        if current_key and current_key in keys:
+            cur_idx = keys.index(current_key)
+            new_idx = max(0, min(len(keys) - 1, cur_idx + delta))
+        else:
+            new_idx = 0 if delta > 0 else len(keys) - 1
+
+        target_widget = all_widgets[new_idx]
+        self.select_item(target_widget.item_type, target_widget.item_id, ctrl=False, shift=extend_selection)
+        self.scroll_area.ensureWidgetVisible(target_widget)
+        target_widget.setFocus()
+
+    def copy_selected(self):
+        if not self.selected_items and self.current_note_id:
+            self.selected_items = [("note", self.current_note_id)]
+        if self.selected_items:
+            self._clipboard = {"action": "copy", "items": list(self.selected_items)}
+            win = self.window()
+            if win and hasattr(win, "status_bar"):
+                win.status_bar.showMessage(f"Copied {len(self.selected_items)} item(s) to clipboard", 2000)
+
+    def cut_selected(self):
+        if not self.selected_items and self.current_note_id:
+            self.selected_items = [("note", self.current_note_id)]
+        if self.selected_items:
+            self._clipboard = {"action": "cut", "items": list(self.selected_items)}
+            win = self.window()
+            if win and hasattr(win, "status_bar"):
+                win.status_bar.showMessage(f"Cut {len(self.selected_items)} item(s)", 2000)
+
+    def paste_clipboard(self):
+        if not self._clipboard or not self._clipboard.get("items"):
+            return
+
+        action = self._clipboard["action"]
+        items = self._clipboard["items"]
+        target_parent = self.current_folder_id
+        new_selection = []
+
+        for item_type, item_id in items:
+            if action == "copy":
+                if item_type == "note":
+                    new_id = storage.duplicate_note(item_id)
+                    if new_id:
+                        storage.move_note(new_id, target_parent)
+                        new_selection.append(("note", new_id))
+                elif item_type == "folder":
+                    new_id = storage.duplicate_folder(item_id, target_parent_id=target_parent)
+                    if new_id:
+                        new_selection.append(("folder", new_id))
+            elif action == "cut":
+                if item_type == "note":
+                    storage.move_note(item_id, target_parent)
+                    new_selection.append(("note", item_id))
+                elif item_type == "folder":
+                    if item_id != target_parent and not storage.is_descendant_folder(item_id, target_parent):
+                        storage.move_folder(item_id, target_parent)
+                        new_selection.append(("folder", item_id))
+
+        if action == "cut":
+            self._clipboard = None
+
+        self.refresh_items()
+        self.clear_selection()
+        for key in new_selection:
+            self.selected_items.append(key)
+        self._sync_selection_ui()
+
+        win = self.window()
+        if win and hasattr(win, "status_bar"):
+            win.status_bar.showMessage(f"Pasted {len(new_selection)} item(s)", 2500)
+
+    def _delete_selected_items(self):
+        if not self.selected_items:
+            if self.current_note_id:
+                note = storage.get_note(self.current_note_id)
+                if note:
+                    self._confirm_and_delete("note", self.current_note_id, note["title"])
+            return
+
+        if len(self.selected_items) == 1:
+            item_type, item_id = self.selected_items[0]
+            if item_type == "note":
+                note = storage.get_note(item_id)
+                title = note["title"] if note else "Untitled Note"
+            else:
+                folder = storage.get_folder(item_id)
+                title = folder["name"] if folder else "Folder"
+            self._confirm_and_delete(item_type, item_id, title)
+            return
+
+        count = len(self.selected_items)
+        confirm = QMessageBox.question(
+            self,
+            "Delete Items",
+            f"Are you sure you want to delete these {count} selected items?\n\nDeleted items cannot be recovered.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            deleted_notes = []
+            for item_type, item_id in list(self.selected_items):
+                if item_type == "note":
+                    storage.delete_note(item_id)
+                    deleted_notes.append(item_id)
+                else:
+                    storage.delete_folder(item_id)
+            self.clear_selection()
+            self.refresh_items()
+            for note_id in deleted_notes:
+                self.note_deleted.emit(note_id)
+
+    def _show_background_context_menu(self, global_pos: QPoint):
+        menu = QMenu(self)
+        tokens = get_tokens(self._current_theme)
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: {tokens.bg_surface_elevated};
+                color: {tokens.text_primary};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 6px;
+                padding: 4px;
+            }}
+            QMenu::item {{
+                padding: 6px 22px 6px 8px;
+                border-radius: 4px;
+                font-size: 12px;
+            }}
+            QMenu::item:selected {{
+                background-color: {tokens.bg_surface_hover};
+                color: {tokens.text_primary};
+            }}
+            QMenu::separator {{
+                height: 1px;
+                background-color: {tokens.border_subtle};
+                margin: 4px 6px;
+            }}
+        """)
+        act_new_note = menu.addAction(get_fa_icon("file", self._current_theme, 13, custom_color=tokens.note_icon), "New Note (Ctrl+N)")
+        act_new_folder = menu.addAction(get_fa_icon("folder_plus", self._current_theme, 13, custom_color=tokens.folder_icon), "New Folder")
+        menu.addSeparator()
+        act_paste = menu.addAction(get_fa_icon("clipboard", self._current_theme, 13), "Paste (Ctrl+V)")
+        act_paste.setEnabled(bool(self._clipboard and self._clipboard.get("items")))
+        act_select_all = menu.addAction("Select All (Ctrl+A)")
+
+        action = menu.exec(global_pos)
+        if action == act_new_note:
+            self._create_new_note()
+        elif action == act_new_folder:
+            self._create_new_folder()
+        elif action == act_paste:
+            self.paste_clipboard()
+        elif action == act_select_all:
+            self.select_all()
+
+    def eventFilter(self, watched, event):
+        if watched in (self.scroll_area.viewport(), self.items_container):
+            if event.type() == QEvent.Type.MouseButtonPress:
+                child = self.items_container.childAt(self.items_container.mapFromGlobal(event.globalPosition().toPoint()))
+                if child is None or child is self.items_container:
+                    if event.button() == Qt.MouseButton.LeftButton:
+                        self.clear_selection()
+                    elif event.button() == Qt.MouseButton.RightButton:
+                        self._show_background_context_menu(event.globalPosition().toPoint())
+        return super().eventFilter(watched, event)
 
     def _confirm_and_delete(self, item_type: str, item_id: int, title: str):
         msg = f"Are you sure you want to delete the {item_type} '{title}'?"
@@ -1326,10 +1649,15 @@ class NotesSidebar(QFrame):
 
     def _on_duplicate_item(self, item_type: str, item_id: int):
         if item_type == "folder":
-            storage.duplicate_folder(item_id)
+            new_id = storage.duplicate_folder(item_id)
+            if new_id:
+                self.refresh_items()
+                self.select_item("folder", new_id, ctrl=False, shift=False)
         else:
-            storage.duplicate_note(item_id)
-        self.refresh_items()
+            new_id = storage.duplicate_note(item_id)
+            if new_id:
+                self.refresh_items()
+                self.select_item("note", new_id, ctrl=False, shift=False)
 
     def _on_move_item(self, item_type: str, item_id: int):
         dialog = MoveItemDialog(item_type, item_id, self.current_folder_id, self._current_theme, self)
@@ -1377,6 +1705,7 @@ class NotesSidebar(QFrame):
         self._newly_created_note_id = note_id
         self.current_note_id = note_id
         self.refresh_items()
+        self.select_item("note", note_id, ctrl=False, shift=False)
         self.scroll_area.verticalScrollBar().setValue(0)
         self.note_selected.emit(note_id)
         self.note_created.emit()
@@ -1397,6 +1726,7 @@ class NotesSidebar(QFrame):
         folder_id = storage.create_folder(name, parent_id=self.current_folder_id)
         self._newly_created_folder_id = folder_id
         self.refresh_items()
+        self.select_item("folder", folder_id, ctrl=False, shift=False)
         self.scroll_area.verticalScrollBar().setValue(0)
 
         # Ensure scroll to top and trigger inline rename on the newly created folder widget
@@ -1418,30 +1748,59 @@ class NotesSidebar(QFrame):
         if notes:
             first_note_id = notes[0]["id"]
             self.current_note_id = first_note_id
+            self.select_item("note", first_note_id, ctrl=False, shift=False)
             self._sync_active_note_item()
             self.note_selected.emit(first_note_id)
 
     def keyPressEvent(self, event):
-        # Keyboard productivity shortcuts: F2 to rename, Delete to delete
-        if event.key() == Qt.Key.Key_F2:
-            target = self.selected_item or (("note", self.current_note_id) if self.current_note_id else None)
-            if target:
-                item_type, item_id = target
-                self._trigger_rename_for_item(item_type, item_id)
+        key = event.key()
+        modifiers = event.modifiers()
+        ctrl = bool(modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier))
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if self.selected_items:
+                primary = self.selected_items[0]
+                self._on_item_open_requested(primary[0], primary[1])
                 event.accept()
                 return
-        elif event.key() == Qt.Key.Key_Delete:
-            target = self.selected_item or (("note", self.current_note_id) if self.current_note_id else None)
+        elif key == Qt.Key.Key_F2:
+            target = self.selected_items[0] if self.selected_items else (("note", self.current_note_id) if self.current_note_id else None)
             if target:
-                item_type, item_id = target
-                if item_type == "note":
-                    note = storage.get_note(item_id)
-                    if note:
-                        self._confirm_and_delete("note", item_id, note["title"])
-                else:
-                    folder = storage.get_folder(item_id)
-                    if folder:
-                        self._confirm_and_delete("folder", item_id, folder["name"])
+                self._trigger_rename_for_item(target[0], target[1])
                 event.accept()
                 return
+        elif key == Qt.Key.Key_Escape:
+            self.clear_selection()
+            event.accept()
+            return
+        elif key == Qt.Key.Key_Delete:
+            self._delete_selected_items()
+            event.accept()
+            return
+        elif key == Qt.Key.Key_Up:
+            self.navigate_selection(-1, extend_selection=shift)
+            event.accept()
+            return
+        elif key == Qt.Key.Key_Down:
+            self.navigate_selection(1, extend_selection=shift)
+            event.accept()
+            return
+        elif ctrl and key == Qt.Key.Key_A:
+            self.select_all()
+            event.accept()
+            return
+        elif ctrl and key == Qt.Key.Key_C:
+            self.copy_selected()
+            event.accept()
+            return
+        elif ctrl and key == Qt.Key.Key_X:
+            self.cut_selected()
+            event.accept()
+            return
+        elif ctrl and key == Qt.Key.Key_V:
+            self.paste_clipboard()
+            event.accept()
+            return
+
         super().keyPressEvent(event)
