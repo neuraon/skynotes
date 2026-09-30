@@ -962,6 +962,8 @@ class NotesSidebar(QFrame):
         self.current_folder_id: Optional[int] = None
         self.current_note_id: Optional[int] = None
         self.selected_item: Optional[tuple] = None  # (item_type, item_id)
+        self._newly_created_note_id: Optional[int] = None
+        self._newly_created_folder_id: Optional[int] = None
         self._current_theme: str = config.get("theme", "dark")
         self.sort_by: str = config.get("sidebar_sort_by", "updated_desc")
 
@@ -1169,6 +1171,26 @@ class NotesSidebar(QFrame):
             folders = storage.get_folders(parent_id=self.current_folder_id, sort_by=self.sort_by)
             notes = storage.get_notes(folder_id=self.current_folder_id, sort_by=self.sort_by)
 
+        # Guarantee newly created folder is explicitly placed at the very top of folders
+        if getattr(self, "_newly_created_folder_id", None):
+            f_idx = next((i for i, f in enumerate(folders) if f["id"] == self._newly_created_folder_id), None)
+            if f_idx is not None and f_idx > 0:
+                item = folders.pop(f_idx)
+                folders.insert(0, item)
+
+        # Guarantee newly created note is explicitly placed at the very top of notes (after pinned if any, or 0)
+        if getattr(self, "_newly_created_note_id", None):
+            n_idx = next((i for i, n in enumerate(notes) if n["id"] == self._newly_created_note_id), None)
+            if n_idx is not None and n_idx > 0:
+                item = notes.pop(n_idx)
+                insert_pos = 0
+                for i, n in enumerate(notes):
+                    if n.get("is_pinned"):
+                        insert_pos = i + 1
+                    else:
+                        break
+                notes.insert(insert_pos, item)
+
         self._visible_notes = notes
 
         # Re-create layout on items_container
@@ -1321,12 +1343,16 @@ class NotesSidebar(QFrame):
 
     def _on_rename_committed(self, item_type: str, item_id: int, new_title: str):
         if item_type == "note":
+            if getattr(self, "_newly_created_note_id", None) == item_id:
+                self._newly_created_note_id = None
             self.note_renamed.emit(item_id, new_title)
             for n in getattr(self, "_visible_notes", []):
                 if n.get("id") == item_id:
                     n["title"] = new_title
                     break
         elif item_type == "folder":
+            if getattr(self, "_newly_created_folder_id", None) == item_id:
+                self._newly_created_folder_id = None
             self.breadcrumb_bar.update_path(self.current_folder_id)
 
     def _on_pin_toggled(self, note_id: int, is_pinned: bool):
@@ -1337,18 +1363,26 @@ class NotesSidebar(QFrame):
         self.refresh_items()
 
     def _create_new_note(self):
+        # Save previous note if window has unsaved changes before creating new one
+        win = self.window()
+        if win and hasattr(win, "_save_current_note_now") and getattr(win, "has_unsaved_changes", False):
+            win._save_current_note_now()
+
         note_id = storage.create_note(
             title="Untitled Note",
             folder_id=self.current_folder_id,
             content_html="<p></p>",
             content_plain=""
         )
+        self._newly_created_note_id = note_id
         self.current_note_id = note_id
         self.refresh_items()
+        self.scroll_area.verticalScrollBar().setValue(0)
         self.note_selected.emit(note_id)
         self.note_created.emit()
 
-        # Trigger inline rename on the newly created note widget
+        # Ensure scroll to top and trigger inline rename on the newly created note widget
+        QTimer.singleShot(20, lambda: self.scroll_area.verticalScrollBar().setValue(0))
         QTimer.singleShot(100, lambda: self._trigger_rename_for_item("note", note_id))
 
     def _create_new_folder(self):
@@ -1361,9 +1395,12 @@ class NotesSidebar(QFrame):
             counter += 1
 
         folder_id = storage.create_folder(name, parent_id=self.current_folder_id)
+        self._newly_created_folder_id = folder_id
         self.refresh_items()
+        self.scroll_area.verticalScrollBar().setValue(0)
 
-        # Trigger inline rename on the newly created folder widget
+        # Ensure scroll to top and trigger inline rename on the newly created folder widget
+        QTimer.singleShot(20, lambda: self.scroll_area.verticalScrollBar().setValue(0))
         QTimer.singleShot(100, lambda: self._trigger_rename_for_item("folder", folder_id))
 
     def _trigger_rename_for_item(self, item_type: str, item_id: int):

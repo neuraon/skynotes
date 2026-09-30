@@ -2,7 +2,7 @@ import html
 import re
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit,
-    QLabel, QFrame, QPushButton, QToolButton, QMenu, QSlider
+    QLabel, QFrame, QPushButton, QToolButton, QMenu, QSlider, QInputDialog
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QUrl, QSize, QPoint, QRectF
 from PyQt6.QtGui import (
@@ -675,7 +675,6 @@ class MultiPageCardWidget(QFrame):
 
         tokens = get_tokens(self._current_theme)
         paper_bg = QColor("#ffffff") # Always pure white paper sheet
-        paper_border = QColor("#cbd5e1") if self._current_theme == "light" else QColor("#3f4654")
         shadow_color = QColor(0, 0, 0, 95) if self._current_theme == "dark" else QColor(15, 23, 42, 35)
 
         for i in range(num_pages):
@@ -690,7 +689,7 @@ class MultiPageCardWidget(QFrame):
 
             # 2. Pure white paper sheet
             painter.setBrush(paper_bg)
-            painter.setPen(QPen(paper_border, 1))
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(page_rect, 6, 6)
 
             # 3. Subtle page number footer watermark on bottom right of paper
@@ -717,6 +716,7 @@ class DocumentEditor(QWidget):
         self.current_page_size = "A4"
         self.current_margins_mm = (25, 25, 25, 25) # Top, Bottom, Left, Right in mm
         self.current_zoom = 100
+        self._zoom_mode = "actual"
         self._suspend_modified = False
         self._is_paginating = False
         self.pages: list[Page] = []
@@ -821,7 +821,7 @@ class DocumentEditor(QWidget):
         info_layout.addWidget(self.btn_zoom_out)
 
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
-        self.zoom_slider.setRange(50, 200)
+        self.zoom_slider.setRange(25, 200)
         self.zoom_slider.setValue(100)
         self.zoom_slider.setFixedWidth(85)
         self.zoom_slider.setToolTip("Zoom Slider (50% - 200%)")
@@ -936,7 +936,7 @@ class DocumentEditor(QWidget):
     def zoom_in(self, anchor: QPoint = None):
         if not isinstance(anchor, QPoint):
             anchor = None
-        levels = [50, 75, 90, 100, 110, 125, 150, 175, 200]
+        levels = [25, 50, 75, 90, 100, 110, 125, 150, 175, 200]
         for lvl in levels:
             if lvl > self.current_zoom:
                 self.set_zoom(lvl, anchor)
@@ -951,24 +951,27 @@ class DocumentEditor(QWidget):
             if lvl < self.current_zoom:
                 self.set_zoom(lvl, anchor)
                 return
-        self.set_zoom(max(50, self.current_zoom - 10), anchor)
+        self.set_zoom(max(25, self.current_zoom - 10), anchor)
 
     def reset_zoom(self):
         self.set_zoom(100)
 
     def fit_to_width(self):
         if hasattr(self, "canvas_view") and hasattr(self, "page_card"):
+            self._zoom_mode = "width"
             self.canvas_view.fit_to_width(self.page_card.width())
 
     def fit_to_page(self):
         if hasattr(self, "canvas_view") and hasattr(self, "page_card"):
             base_page_h = 794 if self.current_page_size == "A5" else 1123
+            self._zoom_mode = "page"
             self.canvas_view.fit_to_page(self.page_card.width(), base_page_h)
 
     def set_zoom(self, percent: int, anchor: QPoint = None):
         if not isinstance(anchor, QPoint):
             anchor = None
-        percent = max(50, min(200, percent))
+        percent = max(25, min(200, percent))
+        self._zoom_mode = "actual" if percent == 100 else "custom"
         self.current_zoom = percent
 
         if hasattr(self, "canvas_view"):
@@ -1402,25 +1405,32 @@ class DocumentEditor(QWidget):
         self.canvas_view.ensureVisible(scene_rect, 20, 30)
 
     def _on_viewport_resized(self):
-        pass
+        if self._zoom_mode == "page":
+            self.fit_to_page()
+        elif self._zoom_mode == "width":
+            self.fit_to_width()
+
+    def set_custom_zoom(self):
+        percent, accepted = QInputDialog.getInt(
+            self, "Custom Zoom", "Zoom percentage:", self.current_zoom, 25, 200, 5
+        )
+        if accepted:
+            self.set_zoom(percent)
 
     def resizeEvent(self, event: QResizeEvent):
         super().resizeEvent(event)
 
     def _build_zoom_menu(self):
         self.zoom_menu.clear()
-        presets = [50, 75, 90, 100, 110, 125, 150, 175, 200]
-        for p in presets:
-            label = f"{p}%" + (" (Default)" if p == 100 else "")
-            action = self.zoom_menu.addAction(label)
-            action.triggered.connect(lambda checked=False, val=p: self.set_zoom(val))
-        self.zoom_menu.addSeparator()
+        act_actual = self.zoom_menu.addAction("Actual Size (100%)")
+        act_actual.triggered.connect(self.reset_zoom)
         act_fit_w = self.zoom_menu.addAction("Fit to Width")
         act_fit_w.triggered.connect(self.fit_to_width)
         act_fit_p = self.zoom_menu.addAction("Fit to Page")
         act_fit_p.triggered.connect(self.fit_to_page)
-        act_reset = self.zoom_menu.addAction("Reset to 100%")
-        act_reset.triggered.connect(self.reset_zoom)
+        self.zoom_menu.addSeparator()
+        act_custom = self.zoom_menu.addAction("Custom…")
+        act_custom.triggered.connect(self.set_custom_zoom)
 
     # --- Page Size & Margins Handlers ---
     def set_page_size(self, size_name: str):

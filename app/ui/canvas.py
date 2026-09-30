@@ -30,6 +30,7 @@ class DocumentCanvasView(QGraphicsView):
         self.grid_size = 22
         self.show_dots = config.get("show_canvas_dots", False)
         self._current_zoom = 100
+        self._minimum_zoom = 25
         self._pan_origin = None
         self._pan_scroll_origin = None
 
@@ -40,6 +41,8 @@ class DocumentCanvasView(QGraphicsView):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # Keep a single page visually centered when it fits, and keep the top
+        # edge stable while scrolling long, multi-page documents.
         self.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
 
         # High quality rendering hints
@@ -83,7 +86,7 @@ class DocumentCanvasView(QGraphicsView):
     def set_zoom(self, percent: int, anchor_viewport_pos: QPoint = None):
         if not isinstance(anchor_viewport_pos, QPoint):
             anchor_viewport_pos = None
-        percent = max(50, min(200, percent))
+        percent = max(self._minimum_zoom, min(200, percent))
         old_zoom = self._current_zoom
         if old_zoom == percent and anchor_viewport_pos is None:
             return

@@ -5,6 +5,7 @@ from pathlib import Path
 DEFAULT_CONFIG = {
     "theme": "dark",
     "last_model_path": "",
+    "model_directory": str(Path.home() / ".skynotes" / "models"),
     "n_ctx": 2048,
     "n_threads": max(1, (os.cpu_count() or 4) - 1),
     "n_gpu_layers": 0,

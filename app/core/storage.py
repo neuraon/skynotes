@@ -8,7 +8,7 @@ _UNSET = object()
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
 def _escape_like(term: str) -> str:
@@ -86,7 +86,8 @@ class StorageManager:
         name = name.strip() if name else "New Folder"
         with self.get_connection() as conn:
             cur = conn.cursor()
-            cur.execute("INSERT INTO folders (name, parent_id) VALUES (?, ?)", (name, parent_id))
+            now = _utc_now()
+            cur.execute("INSERT INTO folders (name, parent_id, created_at) VALUES (?, ?, ?)", (name, parent_id, now))
             conn.commit()
             return cur.lastrowid
 
@@ -97,7 +98,7 @@ class StorageManager:
             row = cur.fetchone()
             return dict(row) if row else None
 
-    def get_folders(self, parent_id=_UNSET, search_query: str = None, sort_by: str = "name_asc"):
+    def get_folders(self, parent_id=_UNSET, search_query: str = None, sort_by: str = "created_desc"):
         with self.get_connection() as conn:
             cur = conn.cursor()
             query = "SELECT * FROM folders WHERE 1=1"
@@ -115,13 +116,14 @@ class StorageManager:
                 params.append(like_str)
 
             if sort_by == "name_desc":
-                query += " ORDER BY name COLLATE NOCASE DESC"
-            elif sort_by == "created_desc":
-                query += " ORDER BY created_at DESC"
+                query += " ORDER BY name COLLATE NOCASE DESC, id DESC"
+            elif sort_by == "name_asc":
+                query += " ORDER BY name COLLATE NOCASE ASC, id ASC"
             elif sort_by == "created_asc":
-                query += " ORDER BY created_at ASC"
+                query += " ORDER BY created_at ASC, id ASC"
             else:
-                query += " ORDER BY name COLLATE NOCASE ASC"
+                # "created_desc", "updated_desc", or default
+                query += " ORDER BY created_at DESC, id DESC"
 
             cur.execute(query, params)
             return [dict(row) for row in cur.fetchall()]
@@ -284,17 +286,17 @@ class StorageManager:
                 params.extend([like_str, like_str])
 
             if sort_by == "name_asc":
-                query += " ORDER BY is_pinned DESC, title COLLATE NOCASE ASC"
+                query += " ORDER BY is_pinned DESC, title COLLATE NOCASE ASC, id DESC"
             elif sort_by == "name_desc":
-                query += " ORDER BY is_pinned DESC, title COLLATE NOCASE DESC"
+                query += " ORDER BY is_pinned DESC, title COLLATE NOCASE DESC, id DESC"
             elif sort_by == "created_desc":
-                query += " ORDER BY is_pinned DESC, created_at DESC"
+                query += " ORDER BY is_pinned DESC, created_at DESC, id DESC"
             elif sort_by == "created_asc":
-                query += " ORDER BY is_pinned DESC, created_at ASC"
+                query += " ORDER BY is_pinned DESC, created_at ASC, id ASC"
             elif sort_by == "updated_asc":
-                query += " ORDER BY is_pinned DESC, updated_at ASC"
+                query += " ORDER BY is_pinned DESC, updated_at ASC, id ASC"
             else:
-                query += " ORDER BY is_pinned DESC, updated_at DESC"
+                query += " ORDER BY is_pinned DESC, updated_at DESC, id DESC"
 
             cur.execute(query, params)
             return [dict(row) for row in cur.fetchall()]
