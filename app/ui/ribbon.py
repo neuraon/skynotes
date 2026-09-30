@@ -14,7 +14,7 @@ from PyQt6.QtGui import (
 from app.ui.link_dialog import InsertHyperlinkDialog
 from app.ui.borders import CustomMarginsDialog, BorderHelper
 from app.ui.color_palette import ColorPaletteMenu
-from app.ui.icons import get_fa_icon, get_list_icon, get_line_spacing_icon, create_color_bar_icon
+from app.ui.icons import get_fa_icon, get_list_icon, get_line_spacing_icon, get_text_case_icon, create_color_bar_icon
 from app.ui.font_text_widget import FontTextInputWidget
 from app.config import config
 
@@ -433,19 +433,23 @@ class RibbonBar(QToolBar):
         self.indent_widget = SegmentedGroupWidget([self.btn_outdent, self.btn_indent], self)
         self.addWidget(self.indent_widget)
 
-        # Change Case Menu (aA ▾)
+        # Change Case Dropdown Menu (Aa \u25be)
         self.btn_change_case = QToolButton()
         self.btn_change_case.setObjectName("btnChangeCase")
-        self.btn_change_case.setText("Aa \u25be")
+        self.btn_change_case.setIcon(get_text_case_icon(self._current_theme, 16))
+        self.btn_change_case.setIconSize(QSize(16, 16))
+        self.btn_change_case.setText("\u25be")
+        self.btn_change_case.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.btn_change_case.setFixedSize(42, 30)
-        self.btn_change_case.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.btn_change_case.setToolTip("Change case: UPPERCASE, lowercase, Title Case, or Sentence case")
+        self.btn_change_case.setToolTip("Change Case")
+        self.btn_change_case.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_change_case.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         case_menu = QMenu(self)
         case_menu.addAction("UPPERCASE", lambda: self._change_case("upper"))
         case_menu.addAction("lowercase", lambda: self._change_case("lower"))
-        case_menu.addAction("Title Case", lambda: self._change_case("title"))
+        case_menu.addAction("Capitalize Each Word", lambda: self._change_case("capitalize_each_word"))
         case_menu.addAction("Sentence case", lambda: self._change_case("sentence"))
+        case_menu.addAction("tOGGLE cASE", lambda: self._change_case("toggle"))
         self.btn_change_case.setMenu(case_menu)
         self.insertWidget(self.script_action, self.btn_change_case)
 
@@ -1056,22 +1060,45 @@ class RibbonBar(QToolBar):
     def _change_case(self, case_type: str):
         cursor = self.editor.textCursor()
         if not cursor.hasSelection():
-            cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+            return
         text = cursor.selectedText()
         if not text:
             return
+
         if case_type == "upper":
             new_text = text.upper()
         elif case_type == "lower":
             new_text = text.lower()
-        elif case_type == "title":
-            new_text = text.title()
+        elif case_type == "capitalize_each_word":
+            def _cap_word(match):
+                word = match.group(0)
+                if "'" in word:
+                    parts = word.split("'", 1)
+                    return parts[0].capitalize() + "'" + parts[1].lower()
+                elif "\u2019" in word:
+                    parts = word.split("\u2019", 1)
+                    return parts[0].capitalize() + "\u2019" + parts[1].lower()
+                return word.capitalize()
+            new_text = re.sub(r"[A-Za-z]+(?:'[A-Za-z]+)?", _cap_word, text)
         elif case_type == "sentence":
-            parts = re.split(r'([.?!]\s+|\n)', text)
-            new_text = "".join(p.capitalize() if not re.match(r'([.?!]\s+|\n)', p) else p for p in parts)
+            lowered = text.lower()
+            new_text = re.sub(
+                r'(^|[.?!]\s+|\n\s*|\u2029\s*)([a-z])',
+                lambda m: m.group(1) + m.group(2).upper(),
+                lowered
+            )
+        elif case_type == "toggle":
+            new_text = text.swapcase()
         else:
             new_text = text
+
+        cursor.beginEditBlock()
+        sel_start = cursor.selectionStart()
         cursor.insertText(new_text)
+        cursor.setPosition(sel_start)
+        cursor.setPosition(sel_start + len(new_text), QTextCursor.MoveMode.KeepAnchor)
+        self.editor.setTextCursor(cursor)
+        cursor.endEditBlock()
 
     def _set_line_spacing(self, factor: float):
         cursor = self.editor.textCursor()

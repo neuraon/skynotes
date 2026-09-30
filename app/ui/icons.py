@@ -145,6 +145,9 @@ def get_fa_icon(
     custom_color: Optional[str] = None
 ) -> QIcon:
     """Returns a high-DPI QIcon from Font Awesome vector paths with automatic states."""
+    if name in ("text_case", "change_case"):
+        return get_text_case_icon(theme, size, custom_color)
+
     if name not in FA_ICONS:
         return QIcon()
 
@@ -272,6 +275,43 @@ def get_line_spacing_icon(theme: str = "dark", size: int = 16) -> QIcon:
             painter.drawLine(QPointF(3.5, 3.0), QPointF(5.5, 5.0))
             painter.drawLine(QPointF(1.5, 11.0), QPointF(3.5, 13.0))
             painter.drawLine(QPointF(3.5, 13.0), QPointF(5.5, 11.0))
+
+            painter.end()
+            icon.addPixmap(pixmap, QIcon.Mode.Normal, state)
+            icon.addPixmap(pixmap, QIcon.Mode.Active, state)
+    return icon
+
+
+def get_text_case_icon(theme: str = "dark", size: int = 16, custom_color: Optional[str] = None) -> QIcon:
+    """Draws the standard typographic Change Case (Aa) icon matching toolbar icon styling."""
+    if custom_color:
+        normal = custom_color
+    else:
+        normal = "#cdd6f4" if theme == "dark" else "#334155"
+
+    icon = QIcon()
+    for icon_color, state in ((normal, QIcon.State.Off), ("#ffffff", QIcon.State.On)):
+        for dimension in (size, size * 2):
+            pixmap = QPixmap(dimension, dimension)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.scale(dimension / 16.0, dimension / 16.0)
+            painter.setPen(QColor(icon_color))
+
+            # Capital 'A'
+            font_cap = QFont("Segoe UI")
+            font_cap.setPixelSize(11)
+            font_cap.setBold(True)
+            painter.setFont(font_cap)
+            painter.drawText(QRectF(0.0, 1.0, 9.0, 14.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "A")
+
+            # Small 'a'
+            font_small = QFont("Segoe UI")
+            font_small.setPixelSize(9)
+            font_small.setBold(True)
+            painter.setFont(font_small)
+            painter.drawText(QRectF(8.5, 3.0, 7.5, 12.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "a")
 
             painter.end()
             icon.addPixmap(pixmap, QIcon.Mode.Normal, state)
