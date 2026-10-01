@@ -202,7 +202,7 @@ class RibbonBar(QToolBar):
     def _init_ui(self):
         # 0. Sidebar Toggle Button
         self.btn_toggle_sidebar = QToolButton()
-        self.btn_toggle_sidebar.setText(" Notes")
+        self.btn_toggle_sidebar.setText("Notes")
         self.btn_toggle_sidebar.setFixedHeight(30)
         self.btn_toggle_sidebar.setCheckable(True)
         self.btn_toggle_sidebar.setChecked(True)
@@ -665,7 +665,7 @@ class RibbonBar(QToolBar):
 
         # 13. AI Panel Toggle Button
         self.btn_toggle_ai = QToolButton()
-        self.btn_toggle_ai.setText(" AI Assistant")
+        self.btn_toggle_ai.setText("AI assistant")
         self.btn_toggle_ai.setFixedHeight(30)
         self.btn_toggle_ai.setCheckable(True)
         self.btn_toggle_ai.setChecked(True)
@@ -685,13 +685,13 @@ class RibbonBar(QToolBar):
 
         self.btn_toggle_sidebar.setIcon(get_fa_icon("file", theme, 16))
         self.btn_toggle_sidebar.setIconSize(QSize(16, 16))
-        self.btn_toggle_sidebar.setText(" Notes")
+        self.btn_toggle_sidebar.setText("Notes")
 
         if hasattr(self, "btn_pages"):
             self.btn_pages.setIcon(get_fa_icon("file", theme, 14))
             self.btn_pages.setIconSize(QSize(14, 14))
             self.btn_pages.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            self.btn_pages.setText(" Pages")
+            self.btn_pages.setText("Pages")
 
         self.btn_undo.setIcon(get_fa_icon("undo", theme, 18))
         self.btn_undo.setIconSize(QSize(18, 18))
@@ -827,12 +827,12 @@ class RibbonBar(QToolBar):
 
         self.btn_borders.setIcon(get_fa_icon("border_all", theme, 16))
         self.btn_borders.setIconSize(QSize(16, 16))
-        self.btn_borders.setText(" Borders ▾")
+        self.btn_borders.setText("Borders ▾")
 
         # AI Assistant
         self.btn_toggle_ai.setIcon(get_fa_icon("sparkles", theme, 16))
         self.btn_toggle_ai.setIconSize(QSize(16, 16))
-        self.btn_toggle_ai.setText(" AI Assistant")
+        self.btn_toggle_ai.setText("AI assistant")
         if hasattr(self, "btn_pages"):
             self.btn_pages.setIcon(get_fa_icon("file", theme, 14))
             self.btn_pages.setIconSize(QSize(14, 14))
@@ -849,6 +849,8 @@ class RibbonBar(QToolBar):
             elif button.property("class") == "squareToolBtn":
                 button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
                 button.setIconSize(QSize(16, 16))
+            if not button.text().strip() and button.toolTip() and not button.accessibleName():
+                button.setAccessibleName(button.toolTip().split(" (", 1)[0])
 
         if hasattr(self, "quick_text_widget"):
             self.quick_text_widget.apply_theme(theme)

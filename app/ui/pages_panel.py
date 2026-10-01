@@ -52,8 +52,8 @@ class PageRowWidget(QWidget):
         self.btn_jump.setIcon(icon)
         self.btn_jump.setIconSize(QSize(13, 13))
         
-        status_suffix = " (Active)" if self.is_current else ""
-        self.btn_jump.setText(f" Page {self.page_number}{status_suffix}")
+        status_suffix = " (Current)" if self.is_current else ""
+        self.btn_jump.setText(f"Page {self.page_number}{status_suffix}")
         
         bg_color = tokens.bg_surface_active if self.is_current else "transparent"
         text_weight = "bold" if self.is_current else "500"
@@ -75,15 +75,20 @@ class PageRowWidget(QWidget):
                 color: {tokens.text_primary};
                 border-color: {tokens.border_medium};
             }}
+            QPushButton:focus {{
+                border: 2px solid {tokens.border_focus};
+            }}
         """)
         self.btn_jump.clicked.connect(lambda: self.jump_clicked.emit(self.page_index))
         self.layout.addWidget(self.btn_jump, 1)
 
         # 2. Small Delete Icon Button next to it
         self.btn_delete = QToolButton()
-        self.btn_delete.setFixedSize(26, 26)
+        self.btn_delete.setFixedSize(30, 30)
         self.btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_delete.setText("×")
+        self.btn_delete.setIcon(get_fa_icon("trash", self.theme, 13))
+        self.btn_delete.setIconSize(QSize(13, 13))
+        self.btn_delete.setAccessibleName(f"Delete page {self.page_number}")
         self.btn_delete.setToolTip(f"Delete page {self.page_number}")
         
         # Document must keep at least 1 page; disable delete if total_pages <= 1
@@ -94,8 +99,6 @@ class PageRowWidget(QWidget):
             QToolButton {{
                 background-color: transparent;
                 color: {tokens.text_muted if can_delete else tokens.text_disabled};
-                font-size: 15px;
-                font-weight: bold;
                 border: 1px solid transparent;
                 border-radius: 4px;
                 padding: 0px;
@@ -104,6 +107,9 @@ class PageRowWidget(QWidget):
                 background-color: {tokens.danger_subtle if can_delete else 'transparent'};
                 color: {tokens.danger if can_delete else tokens.text_disabled};
                 border: 1px solid {tokens.danger if can_delete else 'transparent'};
+            }}
+            QToolButton:focus {{
+                border: 2px solid {tokens.border_focus};
             }}
         """)
         self.btn_delete.clicked.connect(self._on_delete_clicked)
@@ -128,7 +134,7 @@ class PageRowWidget(QWidget):
         vbox.setSpacing(6)
 
         lbl = QLabel(f"Delete page {self.page_number} and its content?")
-        lbl.setStyleSheet(f"color: {tokens.danger}; font-size: 11px; font-weight: 600;")
+        lbl.setStyleSheet(f"color: {tokens.danger}; font-size: 12px; font-weight: 600;")
         lbl.setWordWrap(True)
         vbox.addWidget(lbl)
 
@@ -136,13 +142,13 @@ class PageRowWidget(QWidget):
         btn_row.setSpacing(6)
 
         btn_confirm = QPushButton("Confirm")
-        btn_confirm.setFixedHeight(24)
+        btn_confirm.setFixedHeight(30)
         btn_confirm.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_confirm.setStyleSheet(f"""
             QPushButton {{
                 background-color: {tokens.danger};
                 color: {tokens.danger_text};
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
                 border: none;
                 border-radius: 4px;
@@ -151,24 +157,30 @@ class PageRowWidget(QWidget):
             QPushButton:hover {{
                 background-color: {tokens.danger_hover};
             }}
+            QPushButton:focus {{
+                border: 2px solid {tokens.border_focus};
+            }}
         """)
         btn_confirm.clicked.connect(lambda: self.delete_clicked.emit(self.page_index))
         btn_row.addWidget(btn_confirm)
 
         btn_cancel = QPushButton("Cancel")
-        btn_cancel.setFixedHeight(24)
+        btn_cancel.setFixedHeight(30)
         btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_cancel.setStyleSheet(f"""
             QPushButton {{
                 background-color: {tokens.bg_surface_hover};
                 color: {tokens.text_primary};
-                font-size: 11px;
+                font-size: 12px;
                 border: 1px solid {tokens.border_medium};
                 border-radius: 4px;
                 padding: 2px 10px;
             }}
             QPushButton:hover {{
                 background-color: {tokens.bg_surface_active};
+            }}
+            QPushButton:focus {{
+                border: 2px solid {tokens.border_focus};
             }}
         """)
         btn_cancel.clicked.connect(self._render_normal)
@@ -234,8 +246,11 @@ class PagesPanel(QFrame):
         h_layout.addStretch()
 
         self.btn_close = QToolButton()
-        self.btn_close.setText("×")
-        self.btn_close.setFixedSize(22, 22)
+        self.btn_close.setIcon(get_fa_icon("xmark", self._current_theme, 12))
+        self.btn_close.setIconSize(QSize(12, 12))
+        self.btn_close.setAccessibleName("Close pages panel")
+        self.btn_close.setToolTip("Close pages panel")
+        self.btn_close.setFixedSize(30, 30)
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_close.clicked.connect(self.close)
         h_layout.addWidget(self.btn_close)
@@ -259,7 +274,9 @@ class PagesPanel(QFrame):
         main_layout.addWidget(self.scroll_area, 1)
 
         # 3. "+ Add Page" Action Button at bottom
-        self.btn_add = QPushButton("＋  Add Page")
+        self.btn_add = QPushButton("Add page")
+        self.btn_add.setIcon(get_fa_icon("plus", self._current_theme, 14))
+        self.btn_add.setIconSize(QSize(14, 14))
         self.btn_add.setFixedHeight(32)
         self.btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add.clicked.connect(self._on_add_clicked)
@@ -270,6 +287,8 @@ class PagesPanel(QFrame):
     def set_theme(self, theme: str):
         self._current_theme = theme
         tokens = get_tokens(theme)
+        self.btn_close.setIcon(get_fa_icon("xmark", theme, 12))
+        self.btn_add.setIcon(get_fa_icon("plus", theme, 14))
         self.setStyleSheet(f"""
             QFrame#pagesPopoverPanel {{
                 background-color: {tokens.bg_surface};
@@ -317,6 +336,9 @@ class PagesPanel(QFrame):
                 background: {tokens.bg_surface_hover};
                 color: {tokens.text_primary};
             }}
+            QToolButton:focus {{
+                border: 2px solid {tokens.border_focus};
+            }}
         """)
         self.btn_add.setStyleSheet(f"""
             QPushButton {{
@@ -331,6 +353,9 @@ class PagesPanel(QFrame):
                 background-color: {tokens.bg_surface_hover};
                 border-color: {tokens.accent};
                 color: {tokens.text_primary};
+            }}
+            QPushButton:focus {{
+                border: 2px solid {tokens.border_focus};
             }}
         """)
 

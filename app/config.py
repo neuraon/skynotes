@@ -10,8 +10,11 @@ DEFAULT_CONFIG = {
     "n_threads": max(1, (os.cpu_count() or 4) - 1),
     "n_gpu_layers": 0,
     "temperature": 0.7,
+    "ai_writing_style": "match_document",
+    "ai_response_length": "balanced",
     "auto_save_interval": 5000,  # 5 seconds (milliseconds)
     "show_canvas_dots": False,  # Clean solid desk background by default
+    "word_suggestions": True,
     "default_font_family": "Segoe UI",
     "default_font_size": 12,
 }

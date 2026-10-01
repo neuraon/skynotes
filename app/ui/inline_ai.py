@@ -109,11 +109,11 @@ class InlineAIBar(QFrame):
         self.btn_discard.clicked.connect(self.close_bar)
         self.btn_row.addWidget(self.btn_discard)
 
-        self.btn_retry = QPushButton(" Try Again")
+        self.btn_retry = QPushButton("Try again")
         self.btn_retry.clicked.connect(self._retry_generation)
         self.btn_row.addWidget(self.btn_retry)
 
-        self.btn_accept = QPushButton(" Accept (Insert into Note)")
+        self.btn_accept = QPushButton("Insert into note")
         self.btn_accept.setObjectName("primaryButton")
         self.btn_accept.clicked.connect(self._accept_generation)
         self.btn_row.addWidget(self.btn_accept)

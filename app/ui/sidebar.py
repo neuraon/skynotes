@@ -454,7 +454,7 @@ class BreadcrumbBar(QFrame):
     def apply_theme(self, theme: str):
         self.theme = theme
         tokens = get_tokens(theme)
-        self.lbl_stats.setStyleSheet(f"font-size: 10px; color: {tokens.text_muted}; background: transparent;")
+        self.lbl_stats.setStyleSheet(f"font-size: 11px; color: {tokens.text_muted}; background: transparent;")
         self.update_path(self.current_folder_id)
 
     def update_path(self, folder_id: Optional[int], search_active: bool = False, search_query: str = ""):
@@ -594,7 +594,7 @@ class FileItemWidget(QFrame):
             subtitle_text = rel if rel else "Just now"
 
         self.lbl_sub = QLabel(subtitle_text)
-        self.lbl_sub.setStyleSheet("background: transparent; border: none; font-size: 10px;")
+        self.lbl_sub.setStyleSheet("background: transparent; border: none; font-size: 11px;")
         self.info_box.addWidget(self.lbl_sub)
 
         self.layout_row.addLayout(self.info_box, 1)
@@ -701,7 +701,7 @@ class FileItemWidget(QFrame):
             sub_color = tokens.text_muted
 
         self.lbl_title.setStyleSheet(f"background: transparent; border: none; font-size: 12px; color: {title_color}; font-weight: {title_weight};")
-        self.lbl_sub.setStyleSheet(f"background: transparent; border: none; font-size: 10px; color: {sub_color};")
+        self.lbl_sub.setStyleSheet(f"background: transparent; border: none; font-size: 11px; color: {sub_color};")
 
     def enterEvent(self, event):
         self.is_hovered = True
@@ -1076,7 +1076,7 @@ class NotesSidebar(QFrame):
         self.lbl_logo.setStyleSheet("background: transparent;")
         header.addWidget(self.lbl_logo)
 
-        self.lbl_app = QLabel("Skynotes")
+        self.lbl_app = QLabel("SkyNotes")
         self.lbl_app.setStyleSheet("font-size: 15px; font-weight: 700; background: transparent;")
         header.addWidget(self.lbl_app)
         header.addStretch()
@@ -1147,6 +1147,7 @@ class NotesSidebar(QFrame):
 
         self.lbl_logo.setPixmap(get_fa_icon("file", theme, 16, custom_color=tokens.accent).pixmap(16, 16))
         self.lbl_app.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {tokens.accent}; background: transparent;")
+        self.lbl_app.setAccessibleName("SkyNotes by Neuraon")
         self.btn_collapse.setIcon(get_fa_icon("chevron_left", theme, 12))
         self.btn_collapse.setStyleSheet(f"""
             QToolButton {{
@@ -1333,8 +1334,8 @@ class NotesSidebar(QFrame):
 
         # 1. Folders Section
         if folders:
-            lbl_f_sec = QLabel(f"FOLDERS ({len(folders)})")
-            lbl_f_sec.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {tokens.text_muted}; margin: 6px 8px 3px 8px; letter-spacing: 0.6px; background: transparent;")
+            lbl_f_sec = QLabel(f"Folders · {len(folders)}")
+            lbl_f_sec.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {tokens.text_muted}; margin: 6px 8px 3px 8px; background: transparent;")
             layout.addWidget(lbl_f_sec)
 
             for f in folders:
@@ -1352,8 +1353,8 @@ class NotesSidebar(QFrame):
 
         # 2. Notes Section
         if notes:
-            lbl_n_sec = QLabel(f"NOTES ({len(notes)})")
-            lbl_n_sec.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {tokens.text_muted}; margin: 10px 8px 3px 8px; letter-spacing: 0.6px; background: transparent;")
+            lbl_n_sec = QLabel(f"Notes · {len(notes)}")
+            lbl_n_sec.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {tokens.text_muted}; margin: 10px 8px 3px 8px; background: transparent;")
             layout.addWidget(lbl_n_sec)
 
             for n in notes:

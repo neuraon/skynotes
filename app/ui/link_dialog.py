@@ -2,10 +2,11 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QFrame, QApplication
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QUrl
+from PyQt6.QtCore import Qt, QSize, pyqtSignal, QUrl
 from PyQt6.QtGui import QDesktopServices
 from app.config import config
 from app.ui.style import get_tokens
+from app.ui.icons import get_fa_icon
 from app.core.rich_text_security import safe_link_url
 
 
@@ -29,7 +30,7 @@ class InsertHyperlinkDialog(QDialog):
         tokens = get_tokens(theme)
 
         # Title
-        lbl_title = QLabel("Add Hyperlink")
+        lbl_title = QLabel("Add link")
         lbl_title.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {tokens.accent}; background: transparent;")
         layout.addWidget(lbl_title)
 
@@ -64,10 +65,12 @@ class InsertHyperlinkDialog(QDialog):
         btn_box.addStretch()
 
         self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setObjectName("secondaryButton")
         self.btn_cancel.clicked.connect(self.reject)
         btn_box.addWidget(self.btn_cancel)
 
-        self.btn_ok = QPushButton("Insert Link")
+        self.btn_ok = QPushButton("Insert link")
+        self.btn_ok.setObjectName("primaryButton")
         self.btn_ok.setObjectName("primaryButton")
         self.btn_ok.clicked.connect(self._on_submit)
         btn_box.addWidget(self.btn_ok)
@@ -124,7 +127,7 @@ class FloatingLinkPreview(QFrame):
         layout.addWidget(self.lbl_url)
 
         self.btn_open = QPushButton("Open")
-        self.btn_open.setToolTip("Open URL in Browser")
+        self.btn_open.setToolTip("Open link in your browser")
         self.btn_open.clicked.connect(self._open_url)
         layout.addWidget(self.btn_open)
 
@@ -133,8 +136,12 @@ class FloatingLinkPreview(QFrame):
         self.btn_copy.clicked.connect(self._copy_url)
         layout.addWidget(self.btn_copy)
 
-        self.btn_remove = QPushButton("✕")
-        self.btn_remove.setToolTip("Remove Hyperlink")
+        self.btn_remove = QPushButton()
+        self.btn_remove.setIcon(get_fa_icon("xmark", config.get("theme", "dark"), 13))
+        self.btn_remove.setIconSize(QSize(13, 13))
+        self.btn_remove.setFixedSize(30, 30)
+        self.btn_remove.setAccessibleName("Remove link")
+        self.btn_remove.setToolTip("Remove link")
         self.btn_remove.clicked.connect(self.remove_requested.emit)
         layout.addWidget(self.btn_remove)
 

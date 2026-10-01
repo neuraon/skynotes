@@ -98,14 +98,14 @@ class ColorPaletteWidget(QWidget):
 
         # 1. Automatic / Reset Button
         self.btn_auto = QPushButton()
-        self.btn_auto.setFixedSize(FRAME_SIZE, 28)
+        self.btn_auto.setFixedSize(FRAME_SIZE, 30)
         self.btn_auto.setCursor(Qt.CursorShape.PointingHandCursor)
         if self.mode == "text":
-            self.btn_auto.setText("  Automatic Text Color")
+            self.btn_auto.setText("Automatic text color")
             self._default_color = QColor("#1e293b")
             self.btn_auto.setIcon(_create_swatch_icon(self._default_color, is_slash=False, size=14))
         else:
-            self.btn_auto.setText("  No Color (Clear Highlight)")
+            self.btn_auto.setText("No highlight")
             self._default_color = QColor(0, 0, 0, 0)
             self.btn_auto.setIcon(_create_swatch_icon(self._default_color, is_slash=True, size=14))
 
@@ -114,7 +114,7 @@ class ColorPaletteWidget(QWidget):
         layout.addWidget(self.btn_auto, 0, Qt.AlignmentFlag.AlignCenter)
 
         # Header Label
-        self.lbl_title = QLabel("PALETTE COLORS (100)")
+        self.lbl_title = QLabel("Color palette")
         layout.addWidget(self.lbl_title)
 
         # 2. 10x10 Grid of 100 Perfect Square Color Boxes (20x20 each)
@@ -132,6 +132,7 @@ class ColorPaletteWidget(QWidget):
                 btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.setToolTip(f"{hex_code.upper()}")
+                btn.setAccessibleName(f"Color {hex_code.upper()}")
                 btn.setProperty("color_hex", hex_code)
                 btn.clicked.connect(lambda checked=False, c=hex_code: self._on_color_clicked(QColor(c)))
                 self.swatch_buttons.append(btn)
@@ -140,8 +141,8 @@ class ColorPaletteWidget(QWidget):
         layout.addWidget(self.grid_frame, 0, Qt.AlignmentFlag.AlignCenter)
 
         # 3. Custom Color Dialog Launcher
-        self.btn_more = QPushButton("  More Colors / Custom Color...")
-        self.btn_more.setFixedSize(FRAME_SIZE, 28)
+        self.btn_more = QPushButton("Custom color…")
+        self.btn_more.setFixedSize(FRAME_SIZE, 30)
         self.btn_more.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_more.clicked.connect(self._open_custom_dialog)
         layout.addWidget(self.btn_more, 0, Qt.AlignmentFlag.AlignCenter)
@@ -158,7 +159,7 @@ class ColorPaletteWidget(QWidget):
                 border: 1px solid {tokens.border_subtle};
                 border-radius: 5px;
                 padding: 4px 8px;
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: 600;
                 text-align: left;
             }}
@@ -171,10 +172,9 @@ class ColorPaletteWidget(QWidget):
 
         self.lbl_title.setStyleSheet(f"""
             QLabel {{
-                font-size: 9px;
-                font-weight: 700;
+                font-size: 11px;
+                font-weight: 600;
                 color: {tokens.text_muted};
-                letter-spacing: 0.8px;
                 margin-top: 2px;
             }}
         """)
@@ -219,7 +219,7 @@ class ColorPaletteWidget(QWidget):
                 border: 1px solid {tokens.border_subtle};
                 border-radius: 5px;
                 padding: 4px 8px;
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: 500;
                 text-align: left;
             }}

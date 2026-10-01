@@ -2,17 +2,58 @@ import html
 import re
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QPlainTextEdit, QTextEdit, QCheckBox, QFrame, QMessageBox,
+    QPlainTextEdit, QTextEdit, QFrame, QMessageBox, QGridLayout, QMenu,
     QApplication
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QSize
-from PyQt6.QtGui import QTextCursor
+from PyQt6.QtGui import QTextCursor, QKeyEvent, QInputMethodEvent
 from app.ai.gguf_engine import engine, LLAMA_CPP_AVAILABLE
 from app.ai.worker import AIInferenceWorker
 from app.config import config
 from app.ui.icons import get_fa_icon
 from app.ui.style import get_tokens
 from app.core.rich_text_security import sanitize_rich_html
+from app.ai.dsp import AI_ACTIONS, get_action, resolve_action_for_prompt, build_system_prompt, build_user_message
+
+
+class AIComposer(QPlainTextEdit):
+    """Multiline composer: Enter sends, Shift+Enter inserts a newline, IME preedit is preserved."""
+    send_requested = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._composing = False
+        self._ime_commit_pending = False
+        self.setMinimumHeight(42)
+        self.setMaximumHeight(126)
+        self.document().documentLayout().documentSizeChanged.connect(self._fit_height)
+        self.textChanged.connect(self._fit_height)
+
+    def inputMethodEvent(self, event: QInputMethodEvent):
+        was_composing = self._composing
+        self._composing = bool(event.preeditString())
+        super().inputMethodEvent(event)
+        if was_composing and not self._composing and (event.commitString() or event.replacementLength()):
+            self._ime_commit_pending = True
+        if not event.preeditString():
+            self._composing = False
+
+    def keyPressEvent(self, event: QKeyEvent):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if self._ime_commit_pending:
+                self._ime_commit_pending = False
+                event.accept()
+            elif self._composing or event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                super().keyPressEvent(event)
+            else:
+                self.send_requested.emit()
+                event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _fit_height(self, *_args):
+        doc_height = int(self.document().size().height()) + 18
+        self.setFixedHeight(max(42, min(126, doc_height)))
 
 
 def format_ai_response_to_html(raw: str, theme: str = "dark") -> str:
@@ -72,7 +113,6 @@ class AIPanel(QFrame):
 
     insert_to_note_requested = pyqtSignal(str)
     replace_selection_requested = pyqtSignal(str)
-    open_model_settings_requested = pyqtSignal()
     collapse_requested = pyqtSignal()
 
     def __init__(self, get_current_note_fn, parent=None):
@@ -85,6 +125,7 @@ class AIPanel(QFrame):
         self.last_ai_response = ""
         self.response_start_pos = 0
         self._current_theme = config.get("theme", "dark")
+        self._selection_state = None
         self._init_ui()
         self.update_model_status()
 
@@ -102,20 +143,20 @@ class AIPanel(QFrame):
         self.lbl_logo.setStyleSheet("background: transparent;")
         header.addWidget(self.lbl_logo)
 
-        self.lbl_title = QLabel("AI Assistant")
+        self.lbl_title = QLabel("Skynotes AI")
         self.lbl_title.setStyleSheet("font-size: 15px; font-weight: 700; background: transparent;")
-        header.addWidget(self.lbl_title)
+        self.lbl_byline = QLabel("Built by Neuraon Technologies")
+        brand_block = QVBoxLayout()
+        brand_block.setContentsMargins(0, 0, 0, 0)
+        brand_block.setSpacing(0)
+        brand_block.addWidget(self.lbl_title)
+        brand_block.addWidget(self.lbl_byline)
+        header.addLayout(brand_block)
 
         header.addStretch()
 
-        self.btn_settings = QPushButton(" Model")
-        self.btn_settings.setFixedHeight(26)
-        self.btn_settings.setToolTip("Configure local GGUF model")
-        self.btn_settings.clicked.connect(self.open_model_settings_requested.emit)
-        header.addWidget(self.btn_settings)
-
         self.btn_close = QPushButton()
-        self.btn_close.setFixedSize(26, 26)
+        self.btn_close.setFixedSize(30, 30)
         self.btn_close.setToolTip("Collapse AI Panel (Ctrl+Shift+A)")
         self.btn_close.clicked.connect(self.collapse_requested.emit)
         header.addWidget(self.btn_close)
@@ -125,100 +166,103 @@ class AIPanel(QFrame):
         # Model Status Pill
         self.lbl_model_badge = QLabel("● No Model Loaded")
         self.lbl_model_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_model_badge.setFixedHeight(22)
+        self.lbl_model_badge.setFixedHeight(28)
         layout.addWidget(self.lbl_model_badge)
 
         # Quick Action / Preset Buttons
-        self.lbl_actions = QLabel("AI EDIT & WRITING TOOLS")
+        self.lbl_actions = QLabel("Writing tools")
         layout.addWidget(self.lbl_actions)
 
-        action_grid = QVBoxLayout()
-        action_grid.setSpacing(4)
-
-        self.btn_suggest_edits = QPushButton(" Suggest Edits & Improvements")
-        self.btn_suggest_edits.setObjectName("aiActionButton")
-        self.btn_suggest_edits.clicked.connect(lambda: self._execute_preset("suggest_edits"))
-        action_grid.addWidget(self.btn_suggest_edits)
-
-        self.btn_code = QPushButton(" Code Generator & Explainer")
-        self.btn_code.setObjectName("aiActionButton")
-        self.btn_code.clicked.connect(lambda: self._execute_preset("code"))
-        action_grid.addWidget(self.btn_code)
-
-        self.btn_polish = QPushButton(" Polish & Fix Grammar")
-        self.btn_polish.setObjectName("aiActionButton")
-        self.btn_polish.clicked.connect(lambda: self._execute_preset("polish"))
-        action_grid.addWidget(self.btn_polish)
-
-        self.btn_summarize = QPushButton(" Summarize Note")
-        self.btn_summarize.setObjectName("aiActionButton")
-        self.btn_summarize.clicked.connect(lambda: self._execute_preset("summarize"))
-        action_grid.addWidget(self.btn_summarize)
-
-        self.btn_actions = QPushButton(" Extract Action Items")
-        self.btn_actions.setObjectName("aiActionButton")
-        self.btn_actions.clicked.connect(lambda: self._execute_preset("actions"))
-        action_grid.addWidget(self.btn_actions)
-
-        layout.addLayout(action_grid)
+        self.action_container = QWidget()
+        self.action_grid = QGridLayout(self.action_container)
+        self.action_grid.setContentsMargins(0, 0, 0, 0)
+        self.action_grid.setHorizontalSpacing(6)
+        self.action_grid.setVerticalSpacing(5)
+        self.action_buttons = {}
+        for action in AI_ACTIONS:
+            button = QPushButton(action.label)
+            button.setObjectName("aiActionButton")
+            button.setToolTip(
+                f"{action.label} — {action.description}" if action.description else action.task
+            )
+            button.setIcon(get_fa_icon(action.icon, self._current_theme, 14))
+            if action.id == "change_tone":
+                tone_menu = QMenu(button)
+                for tone in ("Professional", "Formal", "Friendly", "Casual", "Confident", "Persuasive"):
+                    tone_action = tone_menu.addAction(tone)
+                    tone_action.triggered.connect(lambda _checked=False, value=tone: self._run_tone_action(value))
+                button.setMenu(tone_menu)
+            else:
+                button.clicked.connect(lambda _checked=False, action_id=action.id: self._execute_preset(action_id))
+            self.action_buttons[action.id] = button
+            self.action_grid.addWidget(button, 0, 0)
+        layout.addWidget(self.action_container)
+        self.set_selection_context(False)
 
         # Conversation Display Area
-        self.lbl_chat = QLabel("CONVERSATION")
+        self.lbl_chat = QLabel("Conversation")
         layout.addWidget(self.lbl_chat)
 
         self.chat_display = QTextEdit()
         self.chat_display.setReadOnly(True)
+        self.chat_display.setPlaceholderText("Your writing assistant inside Skynotes.\nChoose an action or ask a question below.")
+        self.chat_display.setAccessibleName("Skynotes AI conversation")
         layout.addWidget(self.chat_display)
 
         # Response Action Buttons (Insert, Replace, Copy)
         btn_action_row = QHBoxLayout()
         btn_action_row.setSpacing(4)
 
-        self.btn_insert = QPushButton(" Insert")
-        self.btn_insert.setToolTip("Insert AI response at the bottom of the document")
+        self.btn_insert = QPushButton("Insert")
+        self.btn_insert.setToolTip("Insert the response at the captured cursor position")
         self.btn_insert.setEnabled(False)
         self.btn_insert.clicked.connect(self._insert_response_into_note)
         btn_action_row.addWidget(self.btn_insert)
 
-        self.btn_replace = QPushButton(" Replace")
-        self.btn_replace.setToolTip("Replace the currently selected text in the document with this AI suggestion")
+        self.btn_replace = QPushButton("Replace")
+        self.btn_replace.setToolTip("Replace exactly the selection used for this request")
         self.btn_replace.setEnabled(False)
         self.btn_replace.clicked.connect(self._replace_selection_in_note)
         btn_action_row.addWidget(self.btn_replace)
 
-        self.btn_copy = QPushButton(" Copy")
+        self.btn_copy = QPushButton("Copy")
         self.btn_copy.setToolTip("Copy response to clipboard")
         self.btn_copy.setEnabled(False)
         self.btn_copy.clicked.connect(self._copy_response)
         btn_action_row.addWidget(self.btn_copy)
 
+        self.btn_retry = QPushButton("Try Again")
+        self.btn_retry.setIcon(get_fa_icon("redo", self._current_theme, 14))
+        self.btn_retry.setToolTip("Retry the last request")
+        self.btn_retry.hide()
+        self.btn_retry.clicked.connect(self._retry_last_request)
+        btn_action_row.addWidget(self.btn_retry)
+
         layout.addLayout(btn_action_row)
 
-        # Context Checkbox
-        self.chk_include_context = QCheckBox("Include active note as context")
-        self.chk_include_context.setChecked(True)
-        layout.addWidget(self.chk_include_context)
-
         # User Input Box
-        self.txt_input = QPlainTextEdit()
-        self.txt_input.setFixedHeight(70)
-        self.txt_input.setPlaceholderText("Ask the local AI anything about this note...")
+        self.txt_input = AIComposer()
+        self.txt_input.setAccessibleName("Message to Skynotes AI")
+        self.txt_input.setPlaceholderText("Ask Skynotes AI about your document…")
+        self.txt_input.send_requested.connect(self._send_user_prompt)
+        self.txt_input.textChanged.connect(self._update_send_enabled)
         layout.addWidget(self.txt_input)
 
         # Send / Stop Controls
         btn_box = QHBoxLayout()
-        self.btn_stop = QPushButton(" Stop")
+        self.btn_stop = QPushButton("Stop")
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self._stop_generation)
         btn_box.addWidget(self.btn_stop)
 
-        self.btn_send = QPushButton(" Send Prompt")
+        self.btn_send = QPushButton("Send")
         self.btn_send.setObjectName("primaryButton")
         self.btn_send.clicked.connect(self._send_user_prompt)
         btn_box.addWidget(self.btn_send)
         layout.addLayout(btn_box)
 
         self.apply_theme_icons()
+        self._update_send_enabled()
 
     def apply_theme_icons(self, theme: str = None):
         """Applies theme-aware Font Awesome icons and tokens to all buttons and labels in the AI panel."""
@@ -229,9 +273,9 @@ class AIPanel(QFrame):
 
         self.lbl_logo.setPixmap(get_fa_icon("robot", theme, 16).pixmap(16, 16))
         self.lbl_title.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {tokens.accent}; background: transparent;")
-        self.lbl_actions.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {tokens.text_muted}; margin-top: 4px; letter-spacing: 0.5px; background: transparent;")
-        self.lbl_chat.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {tokens.text_muted}; margin-top: 4px; letter-spacing: 0.5px; background: transparent;")
-        self.chk_include_context.setStyleSheet(f"font-size: 11px; color: {tokens.text_secondary};")
+        self.lbl_actions.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_secondary}; margin-top: 4px; background: transparent;")
+        self.lbl_chat.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_secondary}; margin-top: 4px; background: transparent;")
+        self.lbl_byline.setStyleSheet(f"font-size: 10px; color: {tokens.text_muted}; background: transparent;")
 
         self.chat_display.setStyleSheet(f"""
             QTextEdit {{
@@ -257,33 +301,29 @@ class AIPanel(QFrame):
             }}
         """)
 
-        self.btn_settings.setIcon(get_fa_icon("gear", theme, 16))
-        self.btn_settings.setIconSize(QSize(16, 16))
         self.btn_close.setIcon(get_fa_icon("xmark", theme, 12))
         self.btn_close.setIconSize(QSize(12, 12))
 
-        self.btn_suggest_edits.setIcon(get_fa_icon("sparkles", theme, 16))
-        self.btn_suggest_edits.setIconSize(QSize(16, 16))
-        self.btn_code.setIcon(get_fa_icon("code", theme, 16))
-        self.btn_code.setIconSize(QSize(16, 16))
-        self.btn_polish.setIcon(get_fa_icon("pen", theme, 16))
-        self.btn_polish.setIconSize(QSize(16, 16))
-        self.btn_summarize.setIcon(get_fa_icon("align_left", theme, 16))
-        self.btn_summarize.setIconSize(QSize(16, 16))
-        self.btn_actions.setIcon(get_fa_icon("list_check", theme, 16))
-        self.btn_actions.setIconSize(QSize(16, 16))
+        for action in AI_ACTIONS:
+            button = self.action_buttons[action.id]
+            button.setIcon(get_fa_icon(action.icon, theme, 14))
+            button.setIconSize(QSize(14, 14))
+            self._apply_action_button_alignment(button)
 
-        self.btn_insert.setFixedHeight(28)
+        self.btn_insert.setFixedHeight(30)
         self.btn_insert.setIcon(get_fa_icon("arrow_down", theme, 16))
         self.btn_insert.setIconSize(QSize(16, 16))
 
-        self.btn_replace.setFixedHeight(28)
+        self.btn_replace.setFixedHeight(30)
         self.btn_replace.setIcon(get_fa_icon("pen", theme, 16))
         self.btn_replace.setIconSize(QSize(16, 16))
 
-        self.btn_copy.setFixedHeight(28)
+        self.btn_copy.setFixedHeight(30)
         self.btn_copy.setIcon(get_fa_icon("copy", theme, 16))
         self.btn_copy.setIconSize(QSize(16, 16))
+
+        self.btn_retry.setFixedHeight(30)
+        self.btn_retry.setIcon(get_fa_icon("redo", theme, 14))
 
         self.btn_stop.setFixedHeight(30)
         self.btn_stop.setIcon(get_fa_icon("square", theme, 16))
@@ -302,64 +342,150 @@ class AIPanel(QFrame):
         theme = getattr(self, "_current_theme", config.get("theme", "dark"))
         tokens = get_tokens(theme)
         if not LLAMA_CPP_AVAILABLE:
-            self.lbl_model_badge.setText("● llama-cpp-python not installed")
-            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.danger_subtle}; color: {tokens.danger}; border: 1px solid {tokens.danger_border}; border-radius: 11px; padding: 2px 10px; font-size: 11px; font-weight: 500;")
+            self.lbl_model_badge.setText("● llama-cpp-python is not installed")
+            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.danger_subtle}; color: {tokens.danger}; border: 1px solid {tokens.danger_border}; border-radius: 11px; padding: 3px 10px; font-size: 12px; font-weight: 500;")
+        elif engine.is_loading:
+            self.set_model_status_message("Restoring local model…", "info")
         elif engine.is_loaded():
             name = engine.get_model_name()
-            self.lbl_model_badge.setText(f"● Active: {name}")
-            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.success_subtle}; color: {tokens.success}; border: 1px solid {tokens.success_border}; border-radius: 11px; padding: 2px 10px; font-size: 11px; font-weight: 500;")
+            self.lbl_model_badge.setText("Local model ready")
+            self.lbl_model_badge.setToolTip(f"Active local model: {name}")
+            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.success_subtle}; color: {tokens.success}; border: 1px solid {tokens.success_border}; border-radius: 11px; padding: 3px 10px; font-size: 12px; font-weight: 500;")
         else:
-            self.lbl_model_badge.setText("● No GGUF Model Loaded")
-            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.warning_subtle}; color: {tokens.warning}; border: 1px solid {tokens.warning_border}; border-radius: 11px; padding: 2px 10px; font-size: 11px; font-weight: 500;")
+            self.lbl_model_badge.setText("● No local model loaded")
+            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.warning_subtle}; color: {tokens.warning}; border: 1px solid {tokens.warning_border}; border-radius: 11px; padding: 3px 10px; font-size: 12px; font-weight: 500;")
+
+    def set_model_status_message(self, message: str, state: str = "warning", detail: str = ""):
+        tokens = get_tokens(getattr(self, "_current_theme", config.get("theme", "dark")))
+        palettes = {
+            "success": (tokens.success_subtle, tokens.success, tokens.success_border),
+            "info": (tokens.accent_subtle, tokens.accent, tokens.accent_border),
+            "danger": (tokens.danger_subtle, tokens.danger, tokens.danger_border),
+            "warning": (tokens.warning_subtle, tokens.warning, tokens.warning_border),
+        }
+        background, foreground, border = palettes.get(state, palettes["warning"])
+        self.lbl_model_badge.setText(message)
+        self.lbl_model_badge.setToolTip(detail)
+        self.lbl_model_badge.setStyleSheet(
+            f"background-color: {background}; color: {foreground}; border: 1px solid {border}; "
+            "border-radius: 11px; padding: 3px 10px; font-size: 12px; font-weight: 500;"
+        )
 
     def execute_task_from_menu(self, task_type: str):
         """Called from Main Window menu actions."""
         self._execute_preset(task_type)
 
+    def set_selection_context(self, has_selection: bool):
+        """Show only actions relevant to the current editor selection state."""
+        has_selection = bool(has_selection)
+        if self._selection_state == has_selection:
+            return
+        self._selection_state = has_selection
+        selected_ids = {"polish_text", "humanize", "fix_grammar", "rewrite", "shorten", "expand", "change_tone", "summarize", "explain"}
+        unselected_ids = {"continue", "draft", "brainstorm", "improve_paragraph", "summarize", "explain", "humanize"}
+        visible = selected_ids if has_selection else unselected_ids
+        while self.action_grid.count():
+            self.action_grid.takeAt(0)
+        visible_actions = [action for action in AI_ACTIONS if action.id in visible]
+        has_single_final_button = len(visible_actions) % 2 == 1
+        for action in AI_ACTIONS:
+            self.action_buttons[action.id].setVisible(action.id in visible)
+            self.action_buttons[action.id].setProperty(
+                "singleFinalAction", bool(has_single_final_button and visible_actions[-1].id == action.id)
+            )
+
+        row = column = 0
+        for index, action in enumerate(visible_actions):
+            button = self.action_buttons[action.id]
+            self._apply_action_button_alignment(button)
+            is_final_single = has_single_final_button and index == len(visible_actions) - 1
+            if is_final_single:
+                self.action_grid.addWidget(button, row, 0, 1, 2)
+                row += 1
+                column = 0
+            else:
+                self.action_grid.addWidget(button, row, column)
+                column += 1
+                if column == 2:
+                    column = 0
+                    row += 1
+        self.lbl_actions.setText("For selected text" if has_selection else "Get started")
+        self.action_buttons["summarize"].setText("Summarize" if has_selection else "Summarize Document")
+
+    @staticmethod
+    def _apply_action_button_alignment(button):
+        alignment = "center" if button.property("singleFinalAction") else "left"
+        button.setStyleSheet(
+            f"QPushButton {{ text-align: {alignment}; padding: 5px 8px; min-height: 27px; border-radius: 7px; }}"
+        )
+
+    def _run_tone_action(self, tone: str):
+        note_data = self.get_current_note_fn() or {}
+        self._run_inference(
+            user_prompt=f"Change the selected text to a {tone.lower()} tone.",
+            action_id="change_tone", note_data=note_data,
+        )
+
     def _execute_preset(self, preset_type: str):
         note_data = self.get_current_note_fn()
-        content = note_data.get("plain_text", "").strip() if note_data else ""
-        selected = note_data.get("selected_text", "").strip() if note_data else ""
-
-        if not content and not selected:
-            QMessageBox.information(self, "Empty Note", "The current note is empty. Please add content or select text first.")
+        aliases = {"polish": "polish_text", "suggest_edits": "polish_text", "code": "explain"}
+        action_id = aliases.get(preset_type, preset_type)
+        action = get_action(action_id)
+        if not action:
             return
-
-        presets = {
-            "suggest_edits": (
-                "Review this document carefully and suggest specific edits, improvements, and revisions. "
-                "Explain what can be enhanced and why, followed by the improved text or code examples."
-            ),
-            "code": (
-                "Analyze this document and help write, debug, or explain code for it. "
-                "First provide clear suggestions and explanations, then provide complete, well-commented code blocks."
-            ),
-            "summarize": "Please provide a concise, high-level summary of the above note with key takeaways.",
-            "continue": "Continue writing from where the document leaves off, maintaining style and tone.",
-            "polish": "Rewrite and polish the document text to improve clarity, grammar, and professionalism while retaining the original meaning.",
-            "actions": "Extract all actionable tasks, to-dos, and decisions from the above note into a clean bulleted checklist."
-        }
-        prompt = presets.get(preset_type, "")
-        target_content = selected if selected else content
-        self._run_inference(user_prompt=prompt, note_content=target_content)
+        if action.id == "humanize" and not ((note_data or {}).get("selected_text") or "").strip():
+            QMessageBox.information(
+                self, "Select text to humanize",
+                "Select the text you want to humanize, then choose Humanize again.",
+            )
+            return
+        self._run_inference(user_prompt=action.label, action_id=action_id, note_data=note_data)
 
     def _send_user_prompt(self):
+        if self.worker and self.worker.isRunning():
+            return
         prompt = self.txt_input.toPlainText().strip()
         if not prompt:
+            self._update_send_enabled()
             return
+        note_data = self.get_current_note_fn() or {}
+        if (
+            resolve_action_for_prompt(prompt, bool(note_data.get("selected_text"))).id == "humanize"
+            and not (note_data.get("selected_text") or "").strip()
+        ):
+            QMessageBox.information(
+                self, "Select text to humanize",
+                "Select the text you want to humanize, then send your request again.",
+            )
+            return
+        self._run_inference(user_prompt=prompt, action_id=None, note_data=note_data)
+        if self.worker and self.worker.isRunning():
+            self.txt_input.clear()
 
-        note_content = ""
-        if self.chk_include_context.isChecked():
-            note_data = self.get_current_note_fn()
-            if note_data:
-                selected = note_data.get("selected_text", "").strip()
-                full_text = note_data.get("plain_text", "").strip()
-                note_content = selected if selected else full_text
+    def _update_send_enabled(self):
+        if hasattr(self, "btn_send"):
+            busy = bool(self.worker and self.worker.isRunning())
+            self.btn_send.setEnabled(bool(self.txt_input.toPlainText().strip()) and not busy)
 
-        self.txt_input.clear()
-        self._run_inference(user_prompt=prompt, note_content=note_content)
+    @staticmethod
+    def _make_context(note_data):
+        text = (note_data.get("plain_text") or "")
+        selected = (note_data.get("selected_text") or "").strip()
+        cursor = note_data.get("editor_cursor")
+        pos = min(cursor.position(), len(text)) if cursor else len(text)
+        start = text.rfind("\n", 0, pos) + 1
+        end = text.find("\n", pos)
+        if end < 0:
+            end = len(text)
+        paragraph = text[start:end].strip()
+        before = text[max(0, pos - 700):pos].strip()
+        after = text[pos:min(len(text), pos + 700)].strip()
+        excerpt = text[max(0, pos - 900):min(len(text), pos + 900)].strip()
+        return selected, before, paragraph, after, excerpt
 
-    def _run_inference(self, user_prompt: str, note_content: str = ""):
+    def _run_inference(self, user_prompt: str, action_id=None, note_data=None):
+        if self.worker and self.worker.isRunning():
+            return
         if not engine.is_loaded():
             QMessageBox.warning(
                 self, "Model Required",
@@ -367,18 +493,41 @@ class AIPanel(QFrame):
             )
             return
 
-        messages = [
-            {"role": "system", "content": "You are Skynotes AI, a helpful, precise offline document assistant and code expert."}
-        ]
-
-        if note_content:
-            context_snippet = note_content[:4000]  # truncate to prevent context blowout
-            messages.append({
-                "role": "user",
-                "content": f"Here is the content of the current note document:\n```\n{context_snippet}\n```\n\nRequest: {user_prompt}"
-            })
-        else:
-            messages.append({"role": "user", "content": user_prompt})
+        note_data = note_data or {}
+        selected, before, paragraph, after, excerpt = self._make_context(note_data)
+        action = get_action(action_id) if action_id else resolve_action_for_prompt(user_prompt, bool(selected))
+        if action.id == "summarize" and not selected:
+            excerpt = (note_data.get("plain_text") or "")[:12000]
+            before = paragraph = after = ""
+        if action.id == "humanize" and not (note_data.get("selected_text") or "").strip():
+            QMessageBox.information(
+                self,
+                "Select text to humanize",
+                "Select the text you want to humanize, then choose Humanize again.",
+            )
+            return
+        if action and action.selection_only and not selected:
+            # The current paragraph becomes the explicit target when no text is selected.
+            selected = paragraph
+        self._target_cursor = note_data.get("editor_cursor")
+        self._target_has_selection = bool(note_data.get("selected_text"))
+        self._response_output = action.output
+        self._response_action_id = action.id
+        self._last_request = (user_prompt, action.id, note_data)
+        system_prompt = build_system_prompt(
+            action,
+            has_selection=bool(selected),
+            title=note_data.get("title", ""),
+            preferences={
+                "writing_style": config.get("ai_writing_style", "match_document"),
+                "response_length": config.get("ai_response_length", "balanced"),
+            },
+        )
+        user_message = build_user_message(
+            user_prompt, selected=selected, before=before, paragraph=paragraph,
+            after=after, document_excerpt=excerpt if not selected else ""
+        )
+        messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}]
 
         tokens = get_tokens(self._current_theme)
 
@@ -395,6 +544,7 @@ class AIPanel(QFrame):
         self.btn_insert.setEnabled(False)
         self.btn_replace.setEnabled(False)
         self.btn_copy.setEnabled(False)
+        self.btn_retry.hide()
         self.last_ai_response = ""
 
         # Launch Worker
@@ -430,24 +580,38 @@ class AIPanel(QFrame):
         self.btn_send.setEnabled(True)
         self.btn_stop.setEnabled(False)
         has_resp = bool(self.last_ai_response.strip())
-        self.btn_insert.setEnabled(has_resp)
-        self.btn_replace.setEnabled(has_resp)
+        self.btn_insert.setEnabled(has_resp and self._response_output == "editable_text")
+        self.btn_insert.setText("Insert")
+        self.btn_replace.setEnabled(has_resp and self._response_output == "editable_text" and self._target_has_selection)
+        self.btn_replace.setText("Replace Selection")
         self.btn_copy.setEnabled(has_resp)
+        self.btn_retry.hide()
+        self._update_send_enabled()
+        QTimer.singleShot(60, self._update_send_enabled)
 
     def _on_inference_error(self, err: str):
         tokens = get_tokens(self._current_theme)
         self.chat_display.append(
             f"<br/><span style='color: {tokens.danger}; font-weight: 500;'>"
-            f"Error: {html.escape(err)}</span><br/>"
+            f"Couldn't complete the request. Please try again.</span><br/>"
         )
         self.btn_send.setEnabled(True)
         self.btn_stop.setEnabled(False)
+        self.btn_retry.show()
+        self._update_send_enabled()
+        QTimer.singleShot(60, self._update_send_enabled)
 
     def _stop_generation(self):
         if self.worker:
             self.worker.stop()
         self.btn_stop.setEnabled(False)
         self.btn_send.setEnabled(True)
+
+    def _retry_last_request(self):
+        request = getattr(self, "_last_request", None)
+        if request:
+            self.btn_retry.hide()
+            self._run_inference(request[0], action_id=request[1], note_data=request[2])
 
     def _insert_response_into_note(self):
         if self.last_ai_response.strip():
@@ -460,5 +624,10 @@ class AIPanel(QFrame):
     def _copy_response(self):
         if self.last_ai_response.strip():
             QApplication.clipboard().setText(self.last_ai_response.strip())
-            self.btn_copy.setText("✓ Copied")
-            QTimer.singleShot(1500, lambda: self.btn_copy.setText("📋 Copy"))
+            self.btn_copy.setIcon(get_fa_icon("check", self._current_theme, 16))
+            self.btn_copy.setToolTip("Copied to clipboard")
+            QTimer.singleShot(1500, self._restore_copy_button)
+
+    def _restore_copy_button(self):
+        self.btn_copy.setIcon(get_fa_icon("copy", self._current_theme, 16))
+        self.btn_copy.setToolTip("Copy response to clipboard")

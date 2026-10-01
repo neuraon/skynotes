@@ -436,6 +436,43 @@ QWidget {{
     font-size: 13px;
 }}
 
+/* Consistent desktop icon-button states outside the ribbon */
+QToolButton {{
+    background-color: transparent;
+    color: {t.text_secondary};
+    border: 1px solid transparent;
+    border-radius: {UI.RADIUS_SM}px;
+    padding: 3px;
+}}
+
+QToolButton:hover {{
+    background-color: {t.bg_surface_hover};
+    border-color: {t.border_medium};
+    color: {t.text_primary};
+}}
+
+QToolButton:pressed {{
+    background-color: {t.bg_surface_active};
+}}
+
+QToolButton:checked {{
+    background-color: {t.bg_surface_selected};
+    border-color: {t.border_focus};
+    color: {t.action_primary_bg};
+}}
+
+QToolButton:focus, QPushButton:focus, QLineEdit:focus,
+QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus,
+QDoubleSpinBox:focus {{
+    border: 2px solid {t.border_focus};
+}}
+
+QToolButton:disabled {{
+    color: {t.text_disabled};
+    background-color: transparent;
+    border-color: transparent;
+}}
+
 /* General Scroll Area */
 QScrollArea {{
     background: transparent;
@@ -489,7 +526,7 @@ QToolBar QToolButton:checked {{
 }}
 
 QToolBar QToolButton:focus {{
-    border: 1.5px solid {t.border_focus};
+    border: 2px solid {t.border_focus};
     outline: none;
 }}
 
@@ -719,7 +756,7 @@ QPushButton:pressed {{
 }}
 
 QPushButton:focus {{
-    border: 1.5px solid {t.border_focus};
+    border: 2px solid {t.border_focus};
     outline: none;
 }}
 
@@ -901,7 +938,7 @@ QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
 }}
 
 QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
-    border: 1.5px solid {t.border_focus};
+    border: 2px solid {t.border_focus};
     background-color: {t.bg_input_focus};
 }}
 
@@ -933,7 +970,7 @@ QComboBox:hover, QFontComboBox:hover {{
 
 QComboBox:focus, QFontComboBox:focus,
 QComboBox:on, QFontComboBox:on {{
-    border: 1.5px solid {t.border_focus};
+    border: 2px solid {t.border_focus};
     background-color: {t.bg_input_focus};
 }}
 
@@ -1103,10 +1140,11 @@ QMenu {{
 }}
 
 QMenu::item {{
-    padding: 6px 14px;
+    padding: 7px 14px;
     margin: 1px 2px;
     border-radius: {UI.RADIUS_SM}px;
-    font-size: 12px;
+    min-height: 22px;
+    font-size: 13px;
     text-align: left;
 }}
 

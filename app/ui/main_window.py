@@ -2,7 +2,8 @@ import time
 from pathlib import Path
 from typing import Optional
 from PyQt6.QtWidgets import (
-    QMainWindow, QSplitter, QStatusBar, QFileDialog, QMessageBox, QDialog
+    QMainWindow, QSplitter, QStatusBar, QFileDialog, QMessageBox, QDialog,
+    QVBoxLayout, QHBoxLayout, QLabel, QPushButton
 )
 from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices, QIcon
@@ -22,7 +23,10 @@ from app import __version__
 from app.ui.ribbon import RibbonBar
 from app.ui.ai_panel import AIPanel
 from app.ui.model_dialog import ModelDialog
-from app.ui.style import get_stylesheet
+from app.ui.ai_settings_dialog import AISettingsDialog
+from app.ai.gguf_engine import engine
+from app.ai.worker import ModelLoadWorker
+from app.ui.style import get_stylesheet, get_tokens
 from app.ui.icons import get_fa_icon, get_zoom_icon
 
 
@@ -47,6 +51,8 @@ class MainWindow(QMainWindow):
 
         self.has_unsaved_changes = False
         self.first_unsaved_time: Optional[float] = None
+        self._close_after_model_restore = False
+        self.model_restore_worker = None
 
         # Auto-save timer (5 seconds)
         auto_save_ms = 5000
@@ -64,6 +70,7 @@ class MainWindow(QMainWindow):
         if self.sidebar.notes_list.count() > 0:
             self.sidebar.select_first_note()
         self.editor.text_edit.setFocus()
+        self._restore_saved_model()
 
     def _init_ui(self):
         # 1. Editor Canvas
@@ -96,8 +103,10 @@ class MainWindow(QMainWindow):
         self.ai_panel = AIPanel(self._get_active_note_data, self)
         self.ai_panel.insert_to_note_requested.connect(self._on_insert_ai_text)
         self.ai_panel.replace_selection_requested.connect(self._on_replace_ai_selection)
-        self.ai_panel.open_model_settings_requested.connect(self._open_model_dialog)
         self.ai_panel.collapse_requested.connect(self._collapse_ai_panel)
+        self.editor.text_edit.selectionChanged.connect(
+            lambda: self.ai_panel.set_selection_context(bool(self.editor.get_selected_text()))
+        )
 
         # 5. Main Horizontal Splitter (with visible draggable handles)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -233,6 +242,16 @@ class MainWindow(QMainWindow):
         self.action_ai_summarize.triggered.connect(lambda: self._trigger_ai_panel_task("summarize"))
         self.menu_ai_edits.addAction(self.action_ai_summarize)
 
+        # Shared settings entry point for local model and DSP preferences.
+        menu_settings = menubar.addMenu("&Settings")
+        self.action_model = QAction("&Model Settings...", self)
+        self.action_model.setShortcut(QKeySequence("Ctrl+M"))
+        self.action_model.triggered.connect(self._open_model_dialog)
+        menu_settings.addAction(self.action_model)
+        self.action_ai_settings = QAction("AI &Writing Settings...", self)
+        self.action_ai_settings.triggered.connect(self._open_ai_settings_dialog)
+        menu_settings.addAction(self.action_ai_settings)
+
         # AI Menu
         menu_ai = menubar.addMenu("&AI Intelligence")
 
@@ -248,13 +267,6 @@ class MainWindow(QMainWindow):
         self.action_ai_code_main = QAction("Generate / Explain &Code", self)
         self.action_ai_code_main.triggered.connect(lambda: self._trigger_ai_panel_task("code"))
         menu_ai.addAction(self.action_ai_code_main)
-
-        menu_ai.addSeparator()
-
-        self.action_model = QAction("&Manage GGUF Model...", self)
-        self.action_model.setShortcut(QKeySequence("Ctrl+M"))
-        self.action_model.triggered.connect(self._open_model_dialog)
-        menu_ai.addAction(self.action_model)
 
         self.action_toggle_ai = QAction("Toggle &AI Side Panel", self)
         self.action_toggle_ai.setShortcut(QKeySequence("Ctrl+Shift+A"))
@@ -281,6 +293,12 @@ class MainWindow(QMainWindow):
         self.action_dots.setChecked(config.get("show_canvas_dots", False))
         self.action_dots.toggled.connect(self._toggle_canvas_dots)
         menu_view.addAction(self.action_dots)
+
+        self.action_word_suggestions = QAction("Word Suggestions While Typing", self)
+        self.action_word_suggestions.setCheckable(True)
+        self.action_word_suggestions.setChecked(config.get("word_suggestions", True))
+        self.action_word_suggestions.toggled.connect(self._toggle_word_suggestions)
+        menu_view.addAction(self.action_word_suggestions)
 
         self.action_theme = QAction("Toggle &Dark / Light Theme", self)
         self.action_theme.triggered.connect(self._toggle_theme)
@@ -315,7 +333,7 @@ class MainWindow(QMainWindow):
 
         # Help Menu
         menu_help = menubar.addMenu("&Help")
-        self.action_about = QAction("&About Skynotes", self)
+        self.action_about = QAction("&About SkyNotes", self)
         self.action_about.triggered.connect(self._show_about_dialog)
         menu_help.addAction(self.action_about)
 
@@ -354,6 +372,7 @@ class MainWindow(QMainWindow):
         self.action_ai_suggest_main.setIcon(get_fa_icon("sparkles", theme, 16))
         self.action_ai_code_main.setIcon(get_fa_icon("code", theme, 16))
         self.action_model.setIcon(get_fa_icon("gear", theme, 16))
+        self.action_ai_settings.setIcon(get_fa_icon("sparkles", theme, 16))
         self.action_toggle_ai.setIcon(get_fa_icon("robot", theme, 16))
 
         self.action_toggle_sidebar.setIcon(get_fa_icon("file", theme, 16))
@@ -397,6 +416,11 @@ class MainWindow(QMainWindow):
                 self.editor.set_show_dots(checked)
             elif hasattr(self.editor, "canvas_view"):
                 self.editor.canvas_view.set_show_dots(checked)
+
+    def _toggle_word_suggestions(self, checked: bool):
+        config.set("word_suggestions", bool(checked))
+        if hasattr(self, "editor") and hasattr(self.editor, "text_edit"):
+            self.editor.text_edit.set_word_suggestions_enabled(checked)
 
     def _load_note(self, note_id: int):
         # Save previous note if modified
@@ -494,17 +518,25 @@ class MainWindow(QMainWindow):
             "id": self.current_note_id,
             "title": self.editor.get_title(),
             "plain_text": self.editor.get_plain_text(),
-            "selected_text": self.editor.get_selected_text()
+            "selected_text": self.editor.get_selected_text(),
+            "editor_cursor": self.editor.text_edit.textCursor()
         }
 
     def _on_insert_ai_text(self, text: str):
-        self.editor.insert_text("\n\n" + text)
+        cursor = getattr(self.ai_panel, "_target_cursor", None)
+        cursor = cursor or self.editor.text_edit.textCursor()
+        cursor.insertText(text)
+        self.editor.text_edit.setTextCursor(cursor)
+        self.editor.text_edit.setFocus()
         self.status_bar.showMessage("AI response inserted into document.", 2500)
 
     def _on_replace_ai_selection(self, text: str):
-        cursor = self.editor.text_edit.textCursor()
+        cursor = getattr(self.ai_panel, "_target_cursor", None)
+        if not cursor or not cursor.hasSelection():
+            return
         cursor.insertText(text)
         self.editor.text_edit.setTextCursor(cursor)
+        self.editor.text_edit.setFocus()
         self.status_bar.showMessage("Selection replaced with AI suggestion.", 2500)
 
     def _trigger_ai_panel_task(self, task_type: str):
@@ -520,8 +552,7 @@ class MainWindow(QMainWindow):
 
     def _on_editor_ai_requested(self, selected_text: str, surrounding_text: str):
         self._show_ai_panel()
-        if selected_text:
-            self.ai_panel.txt_input.setPlainText(f"Rewrite or improve this text:\n\n\"{selected_text}\"")
+        self.ai_panel.set_selection_context(bool(selected_text))
         self.ai_panel.txt_input.setFocus()
 
     def _on_editor_preset_requested(self, instruction: str, selected_text: str):
@@ -534,6 +565,87 @@ class MainWindow(QMainWindow):
         dialog = ModelDialog(self)
         dialog.model_loaded.connect(lambda name: self.ai_panel.update_model_status())
         dialog.exec()
+
+    def _restore_saved_model(self):
+        """Restore the previously selected local GGUF asynchronously at application startup."""
+        if engine.is_loaded():
+            self.ai_panel.update_model_status()
+            return
+
+        saved_path = str(config.get("last_model_path", "") or "").strip()
+        model_path = Path(saved_path).expanduser() if saved_path else None
+        if model_path is None or not model_path.is_file():
+            model_directory = Path(config.get("model_directory", "") or "").expanduser()
+            try:
+                available_models = sorted(model_directory.glob("*.gguf")) if model_directory.is_dir() else []
+            except OSError:
+                available_models = []
+            if len(available_models) == 1:
+                model_path = available_models[0]
+                config.set("last_model_path", str(model_path))
+            elif not saved_path and not available_models:
+                self.ai_panel.update_model_status()
+                return
+            else:
+                model_path = None
+
+        if model_path is None:
+            self.ai_panel.set_model_status_message(
+                "Choose a local model", "warning",
+                "Open Settings → Model Settings to select a downloaded GGUF file.",
+            )
+            self.status_bar.showMessage(
+                "Choose your downloaded AI model in Settings → Model Settings.", 8000
+            )
+            return
+        if not engine.is_available():
+            self.ai_panel.update_model_status()
+            return
+        if model_path.suffix.lower() != ".gguf" or not model_path.is_file():
+            self.ai_panel.set_model_status_message(
+                "Saved model file not found", "warning",
+                "Open Settings → Model Settings to select the downloaded GGUF file again.",
+            )
+            self.status_bar.showMessage(
+                "The saved AI model path is unavailable. Choose it again in Settings → Model Settings.", 8000
+            )
+            return
+
+        self.ai_panel.set_model_status_message("Restoring local model…", "info", model_path.name)
+        self.model_restore_worker = ModelLoadWorker(
+            model_path=str(model_path),
+            n_ctx=config.get("n_ctx", 2048),
+            n_threads=config.get("n_threads", 4),
+            n_gpu_layers=config.get("n_gpu_layers", 0),
+            parent=self,
+        )
+        self.model_restore_worker.loaded.connect(self._on_saved_model_loaded)
+        self.model_restore_worker.error.connect(self._on_saved_model_error)
+        self.model_restore_worker.finished.connect(self._on_saved_model_thread_finished)
+        self.model_restore_worker.start()
+
+    def _on_saved_model_loaded(self, success: bool, model_name: str):
+        if success:
+            self.ai_panel.update_model_status()
+            self.status_bar.showMessage(f"Local AI model ready: {model_name}", 5000)
+        else:
+            self._on_saved_model_error("Model loader did not activate the saved file.")
+
+    def _on_saved_model_error(self, _error: str):
+        self.ai_panel.set_model_status_message(
+            "Could not restore saved model", "danger",
+            "Open Settings → Model Settings, select a compatible GGUF file, and load it again.",
+        )
+        self.status_bar.showMessage(
+            "Could not restore the saved AI model. Open Settings → Model Settings to load it again.", 8000
+        )
+
+    def _on_saved_model_thread_finished(self):
+        if self._close_after_model_restore:
+            QTimer.singleShot(0, self.close)
+
+    def _open_ai_settings_dialog(self):
+        AISettingsDialog(self).exec()
 
     def _show_sidebar(self):
         self.sidebar.show()
@@ -634,18 +746,75 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Export Complete", f"Note exported to Text:\n{file_path}")
 
     def _show_about_dialog(self):
-        QMessageBox.about(
-            self,
-            "About Skynotes by Neuraon",
-            "<h3>Skynotes by Neuraon</h3>"
-            f"<p><b>Version {__version__}</b></p>"
-            "<p>100% Offline Desktop Word Processor & Note-Taking Workspace "
-            "with local GGUF AI model inference.</p>"
-            "<p>Built with Python & PyQt6.</p>"
-            '<p>GitHub: <a href="https://github.com/neuraon" style="color: #4f46e5;">github.com/neuraon</a></p>'
+        theme = config.get("theme", "dark")
+        tokens = get_tokens(theme)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("About SkyNotes")
+        dialog.setWindowIcon(self.windowIcon())
+        dialog.setFixedWidth(560)
+
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setSpacing(14)
+
+        header = QHBoxLayout()
+        header.setSpacing(14)
+        logo = QLabel()
+        logo.setPixmap(self.windowIcon().pixmap(48, 48))
+        logo.setAccessibleName("SkyNotes application icon")
+        header.addWidget(logo, 0, Qt.AlignmentFlag.AlignTop)
+
+        title_block = QVBoxLayout()
+        title_block.setSpacing(3)
+        title = QLabel("SkyNotes")
+        title.setStyleSheet(f"font-size: 22px; font-weight: 700; color: {tokens.text_primary};")
+        company = QLabel(f"Built by Neuraon Technologies  ·  Version {__version__}")
+        company.setStyleSheet(f"font-size: 12px; color: {tokens.text_muted};")
+        title_block.addWidget(title)
+        title_block.addWidget(company)
+        header.addLayout(title_block, 1)
+        layout.addLayout(header)
+
+        body = QLabel(
+            "<p>We believe powerful software should feel simple, stay out of the way, "
+            "and give people control over their own work.</p>"
+            "<p>SkyNotes brings writing, document organization, and local AI together "
+            "in one focused desktop workspace. It combines a familiar document-editing "
+            "experience with the ability to run compatible AI models directly on your computer.</p>"
+            "<p>Your documents stay local. Your models stay local. Your workspace stays yours.</p>"
+            "<p>SkyNotes is designed for people who want the capabilities of modern AI "
+            "without making their everyday writing workflow complicated.</p>"
+            f"<p style='color:{tokens.accent};font-weight:600'>Built with a focus on simplicity, privacy, and useful technology.</p>"
+            f"<h3 style='color:{tokens.text_primary};margin-top:16px'>Neuraon Technologies</h3>"
+            "<p>Neuraon Technologies builds practical digital products designed to be fast, "
+            "intuitive, and genuinely useful. From productivity tools to AI-powered software, "
+            "our goal is simple: <b>build technology that people can actually use.</b></p>"
+            f"<p><a href='https://skynotes.neuraon.com/' style='color:{tokens.accent}'>SkyNotes website</a>"
+            " &nbsp;·&nbsp; "
+            f"<a href='https://neuraon.com/' style='color:{tokens.accent}'>Neuraon Technologies</a>"
+            " &nbsp;·&nbsp; "
+            f"<a href='https://github.com/neuraon' style='color:{tokens.accent}'>GitHub</a></p>"
         )
+        body.setWordWrap(True)
+        body.setTextFormat(Qt.TextFormat.RichText)
+        body.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        body.setOpenExternalLinks(True)
+        body.setStyleSheet(f"font-size: 13px; color: {tokens.text_secondary}; line-height: 1.45;")
+        layout.addWidget(body)
+
+        close = QPushButton("Close")
+        close.setObjectName("secondaryButton")
+        close.setDefault(True)
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+        dialog.exec()
 
     def closeEvent(self, event):
+        if self.model_restore_worker and self.model_restore_worker.isRunning():
+            self._close_after_model_restore = True
+            self.status_bar.showMessage("Finishing local model startup before closing…")
+            event.ignore()
+            return
         # Ensure latest edits are persisted before exit
         if self.current_note_id:
             self._save_current_note_now()

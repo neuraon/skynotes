@@ -14,13 +14,15 @@ from pathlib import Path
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFileDialog, QProgressBar, QMessageBox, QFrame,
-    QApplication, QWidget, QStackedWidget, QToolTip
+    QApplication, QWidget, QStackedWidget, QScrollArea, QToolTip
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QThread, QTimer
+from PyQt6.QtCore import Qt, QSize, pyqtSignal, QThread, QTimer
+from PyQt6.QtGui import QIcon
 from app.config import config, CONFIG_DIR
 from app.ai.gguf_engine import engine, LLAMA_CPP_AVAILABLE
 from app.ai.worker import ModelLoadWorker
 from app.ui.style import get_tokens
+from app.ui.icons import get_fa_icon
 
 
 # A small, curated list keeps the Recommended experience predictable. The
@@ -368,7 +370,8 @@ class ModelDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Model Settings")
-        self.setFixedWidth(540)
+        self.setMinimumSize(480, 430)
+        self.resize(540, 520)
         self.load_worker = None
         self.pip_worker = None
         self.download_worker = None
@@ -382,8 +385,8 @@ class ModelDialog(QDialog):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(14)
+        layout.setContentsMargins(16, 16, 16, 14)
+        layout.setSpacing(9)
 
         theme = config.get("theme", "dark")
         tokens = get_tokens(theme)
@@ -446,19 +449,25 @@ class ModelDialog(QDialog):
         btn_warn_row = QHBoxLayout()
         btn_warn_row.setSpacing(6)
 
-        self.btn_install_pip = QPushButton("Install Wheel Now (CPU)")
+        self.btn_install_pip = QPushButton("Install CPU package")
         self.btn_install_pip.setObjectName("primaryButton")
+        self.btn_install_pip.setIcon(get_fa_icon("gear", theme, 15, custom_color=tokens.action_primary_text))
+        self.btn_install_pip.setIconSize(QSize(15, 15))
         self.btn_install_pip.setToolTip("Automatically run pip in the background to install the pre-compiled CPU wheel")
         self.btn_install_pip.clicked.connect(self._run_pip_install)
         btn_warn_row.addWidget(self.btn_install_pip)
 
-        self.btn_copy_cpu = QPushButton("Copy CPU Cmd")
-        self.btn_copy_cpu.setStyleSheet("font-size: 11px; padding: 6px 10px;")
+        self.btn_copy_cpu = QPushButton("Copy CPU command")
+        self.btn_copy_cpu.setIcon(get_fa_icon("clipboard", theme, 14))
+        self.btn_copy_cpu.setIconSize(QSize(14, 14))
+        self.btn_copy_cpu.setStyleSheet("font-size: 12px; padding: 5px 10px;")
         self.btn_copy_cpu.clicked.connect(self._copy_cpu_cmd)
         btn_warn_row.addWidget(self.btn_copy_cpu)
 
-        self.btn_copy_gpu = QPushButton("Copy CUDA Cmd")
-        self.btn_copy_gpu.setStyleSheet("font-size: 11px; padding: 6px 10px;")
+        self.btn_copy_gpu = QPushButton("Copy CUDA command")
+        self.btn_copy_gpu.setIcon(get_fa_icon("clipboard", theme, 14))
+        self.btn_copy_gpu.setIconSize(QSize(14, 14))
+        self.btn_copy_gpu.setStyleSheet("font-size: 12px; padding: 5px 10px;")
         self.btn_copy_gpu.setToolTip("For NVIDIA RTX / GTX GPUs with CUDA 12.1+")
         self.btn_copy_gpu.clicked.connect(self._copy_gpu_cmd)
         btn_warn_row.addWidget(self.btn_copy_gpu)
@@ -466,16 +475,16 @@ class ModelDialog(QDialog):
         warn_layout.addLayout(btn_warn_row)
 
         self.mode_buttons = QHBoxLayout()
-        self.mode_buttons.setSpacing(0)
-        self.btn_recommended_mode = QPushButton("✓  Recommended")
+        self.mode_buttons.setSpacing(6)
+        self.btn_recommended_mode = QPushButton("Recommended")
         self.btn_advanced_mode = QPushButton("Advanced")
         for button in (self.btn_recommended_mode, self.btn_advanced_mode):
             button.setCheckable(True)
-            button.setMinimumHeight(36)
+            button.setFixedHeight(28)
         self.mode_group = QWidget()
         mode_layout = QHBoxLayout(self.mode_group)
         mode_layout.setContentsMargins(0, 0, 0, 0)
-        mode_layout.setSpacing(0)
+        mode_layout.setSpacing(6)
         mode_layout.addWidget(self.btn_recommended_mode)
         mode_layout.addWidget(self.btn_advanced_mode)
         layout.addWidget(self.mode_group)
@@ -484,55 +493,68 @@ class ModelDialog(QDialog):
         recommended_page = QWidget()
         recommended_layout = QVBoxLayout(recommended_page)
         recommended_layout.setContentsMargins(0, 2, 0, 0)
-        intro = QLabel("Recommended")
-        intro.setStyleSheet("font-size: 14px; font-weight: 600;")
-        recommended_layout.addWidget(intro)
         helper = QLabel("A few local models chosen for a balance of quality, speed, and resource use.")
         helper.setWordWrap(True)
-        helper.setStyleSheet(f"color: {tokens.text_muted}; font-size: 11px;")
+        helper.setStyleSheet(f"color: {tokens.text_muted}; font-size: 10px;")
         recommended_layout.addWidget(helper)
+
         for index, model in enumerate(RECOMMENDED_MODELS):
             card = QFrame()
             card.setObjectName("recommendedModelCard")
-            card.setStyleSheet(f"QFrame#recommendedModelCard {{ background: {tokens.bg_input}; border: 1px solid {tokens.border_medium}; border-radius: 9px; }}")
+            card.setStyleSheet(
+                f"QFrame#recommendedModelCard {{ background: {tokens.bg_input}; "
+                f"border: 1px solid {tokens.border_medium}; border-radius: 9px; }}"
+                f"QFrame#recommendedModelCard:hover {{ border-color: {tokens.border_focus}; "
+                f"background: {tokens.bg_surface_elevated}; }}"
+            )
             card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(12, 9, 12, 9)
-            card_layout.setSpacing(4)
+            card_layout.setContentsMargins(10, 6, 10, 6)
+            card_layout.setSpacing(3)
             heading_row = QHBoxLayout()
             heading = QLabel(f"{index + 1}.  {model['name']}")
-            heading.setStyleSheet("font-weight: 600; font-size: 13px; border: none; background: transparent;")
+            heading.setStyleSheet("font-weight: 600; font-size: 12px; border: none; background: transparent;")
             heading_row.addWidget(heading)
             if index == 0:
                 badge = QLabel("Recommended")
                 badge.setStyleSheet(f"color: {tokens.accent}; font-size: 10px; font-weight: 600; border: none; background: transparent;")
-                heading_row.addStretch()
                 heading_row.addWidget(badge)
+            heading_row.addStretch()
+            download = QPushButton("Download")
+            download.setObjectName("primaryButton")
+            download.setIcon(get_fa_icon("arrow_down", theme, 13, custom_color=tokens.action_primary_text))
+            download.setIconSize(QSize(13, 13))
+            download.setMinimumWidth(94)
+            download.setStyleSheet(
+                f"QPushButton#primaryButton {{ min-height: 18px; max-height: 18px; "
+                f"padding: 1px 8px; font-size: 10px; border-radius: 7px; "
+                f"background: {tokens.action_primary_bg}; color: {tokens.action_primary_text}; "
+                f"border: 1px solid {tokens.action_primary_border}; font-weight: 600; }}"
+                f"QPushButton#primaryButton:hover {{ background: {tokens.action_primary_hover}; }}"
+                f"QPushButton#primaryButton:pressed {{ background: {tokens.action_primary_pressed}; }}"
+            )
+            download.setFixedHeight(20)
+            download.clicked.connect(lambda checked=False, model_id=model["id"]: self._on_recommended_download(model_id))
+            heading_row.addWidget(download)
             card_layout.addLayout(heading_row)
             description = QLabel(f"{model['description']}  ·  {model['size']}")
-            description.setStyleSheet(f"color: {tokens.text_muted}; font-size: 11px; border: none; background: transparent;")
+            description.setStyleSheet(f"color: {tokens.text_muted}; font-size: 10px; border: none; background: transparent;")
             card_layout.addWidget(description)
             progress = QProgressBar()
             progress.setRange(0, 100)
             progress.setValue(0)
+            progress.setTextVisible(False)
+            progress.setMaximumHeight(5)
             progress.hide()
             card_layout.addWidget(progress)
             status = QLabel("")
             status.setWordWrap(True)
+            status.setStyleSheet(f"color: {tokens.text_muted}; font-size: 10px; border: none; background: transparent;")
             status.hide()
             card_layout.addWidget(status)
-            action_row = QHBoxLayout()
-            action_row.addStretch()
-            download = QPushButton("Download")
-            download.setObjectName("primaryButton")
-            download.setMinimumWidth(110)
-            download.clicked.connect(lambda checked=False, model_id=model["id"]: self._on_recommended_download(model_id))
-            action_row.addWidget(download)
-            card_layout.addLayout(action_row)
             recommended_layout.addWidget(card)
             self.recommended_cards[model["id"]] = {
                 "model": model, "button": download, "progress": progress, "status": status,
             }
-        recommended_layout.addStretch(1)
         self.mode_stack.addWidget(recommended_page)
 
         advanced_page = QWidget()
@@ -544,6 +566,8 @@ class ModelDialog(QDialog):
         advanced_layout.addWidget(QLabel("Use your own model"))
         self.btn_load = QPushButton("Choose GGUF File")
         self.btn_load.setObjectName("primaryButton")
+        self.btn_load.setIcon(get_fa_icon("folder_open", theme, 15, custom_color=tokens.action_primary_text))
+        self.btn_load.setIconSize(QSize(15, 15))
         self.btn_load.clicked.connect(self._browse_model_file)
         advanced_layout.addWidget(self.btn_load)
         local_helper = QLabel("Choose a compatible model from your computer.")
@@ -554,7 +578,13 @@ class ModelDialog(QDialog):
             advanced_layout.addSpacing(8)
             advanced_layout.addWidget(self.warn_card)
         self.mode_stack.addWidget(advanced_page)
-        layout.addWidget(self.mode_stack)
+        self.mode_scroll = QScrollArea()
+        self.mode_scroll.setObjectName("modelSettingsScrollArea")
+        self.mode_scroll.setWidgetResizable(True)
+        self.mode_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.mode_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.mode_scroll.setWidget(self.mode_stack)
+        layout.addWidget(self.mode_scroll, 1)
 
         # Keep these existing path/progress fields as the bridge into the
         # established loading worker and persistence flow; the path stays hidden.
@@ -567,6 +597,16 @@ class ModelDialog(QDialog):
         self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_status.hide()
         self.btn_cancel = QPushButton("Close")
+        self.btn_cancel.setObjectName("secondaryButton")
+        self.btn_cancel.setIcon(get_fa_icon("xmark", theme, 12))
+        self.btn_cancel.setIconSize(QSize(13, 13))
+        self.btn_cancel.setStyleSheet(
+            f"QPushButton#secondaryButton {{ min-height: 20px; max-height: 20px; "
+            f"padding: 1px 9px; font-size: 10px; border-radius: 7px; "
+            f"background: {tokens.action_secondary_bg}; color: {tokens.action_secondary_text}; "
+            f"border: 1px solid {tokens.action_secondary_border}; }}"
+        )
+        self.btn_cancel.setFixedHeight(22)
         self.btn_cancel.clicked.connect(self.reject)
         close_row = QHBoxLayout()
         close_row.addStretch()
@@ -585,13 +625,19 @@ class ModelDialog(QDialog):
         self.mode_stack.setCurrentIndex(index)
         self.btn_recommended_mode.setChecked(self.recommended_mode)
         self.btn_advanced_mode.setChecked(not self.recommended_mode)
-        self.btn_recommended_mode.setText(("✓  " if self.recommended_mode else "") + "Recommended")
-        self.btn_advanced_mode.setText(("✓  " if not self.recommended_mode else "") + "Advanced")
+        self.btn_recommended_mode.setText("Recommended")
+        self.btn_advanced_mode.setText("Advanced")
         tokens = get_tokens(config.get("theme", "dark"))
-        active_style = f"background: {tokens.accent_subtle}; color: {tokens.text_primary}; border: 1px solid {tokens.accent_border}; font-weight: 600;"
-        idle_style = f"background: {tokens.bg_surface}; color: {tokens.text_secondary}; border: 1px solid {tokens.border_medium};"
+        active_style = f"background: {tokens.accent_subtle}; color: {tokens.text_primary}; border: 1px solid {tokens.accent_border}; border-radius: 8px; padding: 2px 12px; min-height: 22px; max-height: 22px; font-weight: 600;"
+        idle_style = f"background: {tokens.bg_surface}; color: {tokens.text_secondary}; border: 1px solid {tokens.border_medium}; border-radius: 8px; padding: 2px 12px; min-height: 22px; max-height: 22px;"
         self.btn_recommended_mode.setStyleSheet(active_style if self.recommended_mode else idle_style)
         self.btn_advanced_mode.setStyleSheet(idle_style if self.recommended_mode else active_style)
+        self.btn_recommended_mode.setFixedHeight(22)
+        self.btn_advanced_mode.setFixedHeight(22)
+        self.btn_recommended_mode.setIcon(get_fa_icon("check", config.get("theme", "dark"), 13) if self.recommended_mode else QIcon())
+        self.btn_advanced_mode.setIcon(get_fa_icon("check", config.get("theme", "dark"), 13) if not self.recommended_mode else QIcon())
+        self.btn_recommended_mode.setIconSize(QSize(13, 13))
+        self.btn_advanced_mode.setIconSize(QSize(13, 13))
 
     def _set_flow_state(self, state):
         try:
@@ -757,18 +803,24 @@ class ModelDialog(QDialog):
     def _copy_cpu_cmd(self):
         cmd = "pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu"
         QApplication.clipboard().setText(cmd)
-        self.btn_copy_cpu.setText("✓ Copied CPU!")
-        QTimer.singleShot(2500, lambda: self.btn_copy_cpu.setText("📋 Copy CPU Cmd"))
+        self.btn_copy_cpu.setText("Copied")
+        self.btn_copy_cpu.setIcon(get_fa_icon("check", config.get("theme", "dark"), 14))
+        QTimer.singleShot(1800, lambda: self._restore_copy_button(self.btn_copy_cpu, "Copy CPU command"))
 
     def _copy_gpu_cmd(self):
         cmd = "pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu121"
         QApplication.clipboard().setText(cmd)
-        self.btn_copy_gpu.setText("✓ Copied CUDA!")
-        QTimer.singleShot(2500, lambda: self.btn_copy_gpu.setText("🚀 Copy CUDA Cmd"))
+        self.btn_copy_gpu.setText("Copied")
+        self.btn_copy_gpu.setIcon(get_fa_icon("check", config.get("theme", "dark"), 14))
+        QTimer.singleShot(1800, lambda: self._restore_copy_button(self.btn_copy_gpu, "Copy CUDA command"))
+
+    def _restore_copy_button(self, button, label):
+        button.setText(label)
+        button.setIcon(get_fa_icon("clipboard", config.get("theme", "dark"), 14))
 
     def _run_pip_install(self):
         self.btn_install_pip.setEnabled(False)
-        self.btn_install_pip.setText("⏳ Installing...")
+        self.btn_install_pip.setText("Installing CPU package…")
         self.progress_bar.setVisible(True)
         self.lbl_status.setText("Downloading and installing pre-built wheel in background...")
         self.pip_worker = PipInstallWorker(use_gpu=False, parent=self)
@@ -778,7 +830,7 @@ class ModelDialog(QDialog):
 
     def _on_pip_install_finished(self, success: bool, message: str):
         self.btn_install_pip.setEnabled(True)
-        self.btn_install_pip.setText("⚡ Install Wheel Now (CPU)")
+        self.btn_install_pip.setText("Install CPU package")
         self.progress_bar.setVisible(False)
         if success:
             try:
@@ -790,7 +842,7 @@ class ModelDialog(QDialog):
                 global LLAMA_CPP_AVAILABLE
                 LLAMA_CPP_AVAILABLE = True
                 self.warn_card.setVisible(False)
-                self.lbl_status.setText("✓ llama-cpp-python installed successfully!")
+                self.lbl_status.setText("llama-cpp-python installed successfully.")
                 QMessageBox.information(
                     self, "Installation Complete",
                     "llama-cpp-python is now installed and active!\n"
@@ -870,7 +922,7 @@ class ModelDialog(QDialog):
         selected_path = getattr(self, "_pending_model_path", self.txt_model_path.text().strip())
         config.set("last_model_path", selected_path)
         self.txt_model_path.setText(selected_path)
-        self.lbl_status.setText(f"✓ Loaded: {model_name}")
+        self.lbl_status.setText(f"Loaded model: {model_name}")
         if self.pending_download_load:
             self._set_flow_state(ModelFlowState.READY)
             card = self.recommended_cards[self.current_model_id]

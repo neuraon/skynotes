@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit,
     QLabel, QFrame, QPushButton, QToolButton, QMenu, QSlider, QInputDialog
 )
-from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QUrl, QSize, QPoint, QRectF
+from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QUrl, QSize, QPoint, QPointF, QRectF
 from PyQt6.QtGui import (
     QTextOption, QTextDocument, QKeyEvent, QMouseEvent, QWheelEvent,
     QTextCharFormat, QTextCursor, QTextBlockFormat, QTextFormat,
@@ -18,6 +18,15 @@ from app.ui.icons import get_fa_icon, create_color_bar_icon
 from app.ui.style import get_tokens
 from app.ui.pages_panel import PagesPanel
 from app.core.rich_text_security import safe_link_url, sanitize_rich_html, insert_safe_link
+from app.core.word_suggestions import get_word_suggestion_index
+
+
+# QTextBlockFormat user property used to distinguish generated pagination from
+# explicit page breaks. Generated breaks are recalculated after edits so that
+# removing text near the start of a document pulls later content back up.
+AUTO_PAGE_BREAK_PROPERTY = int(QTextFormat.Property.UserProperty) + 1
+AUTO_PAGE_BREAK_SPLIT_PROPERTY = int(QTextFormat.Property.UserProperty) + 2
+AUTO_PAGE_BREAK_MARGIN_PROPERTY = int(QTextFormat.Property.UserProperty) + 3
 
 
 def format_ai_text_to_html(raw: str) -> str:
@@ -216,6 +225,12 @@ class FloatingSelectionBubble(QFrame):
         self.btn_link.setIcon(get_fa_icon("link", theme, 13))
         self.btn_link.setIconSize(QSize(13, 13))
 
+        for button in self.findChildren(QToolButton):
+            if not button.toolTip():
+                continue
+            if not button.accessibleName():
+                button.setAccessibleName(button.toolTip().split(" (", 1)[0])
+
         if hasattr(self, "text_color_menu"):
             self.text_color_menu.set_theme(theme)
             self.text_color_menu.set_selected_color(self.current_text_color)
@@ -284,12 +299,162 @@ class RichTextEditWithAI(QTextEdit):
         self.link_preview = FloatingLinkPreview(self)
         self.link_preview.remove_requested.connect(self._remove_current_link)
 
+        self.word_suggestions_enabled = bool(config.get("word_suggestions", True))
+        self._suggestion_buttons = []
+        self._suggestion_index = 0
+        self._init_word_suggestion_popup()
+
         self.selectionChanged.connect(self._on_selection_changed)
         self.cursorPositionChanged.connect(self._check_cursor_link)
+
+    def _init_word_suggestion_popup(self):
+        self.word_suggestion_popup = QFrame(self)
+        self.word_suggestion_popup.setObjectName("wordSuggestionPopup")
+        self.word_suggestion_popup.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.word_suggestion_popup.setFrameShape(QFrame.Shape.StyledPanel)
+        self.word_suggestion_layout = QHBoxLayout(self.word_suggestion_popup)
+        self.word_suggestion_layout.setContentsMargins(5, 4, 5, 4)
+        self.word_suggestion_layout.setSpacing(4)
+        self.word_suggestion_popup.hide()
+
+    def set_word_suggestions_enabled(self, enabled: bool):
+        self.word_suggestions_enabled = bool(enabled)
+        if not self.word_suggestions_enabled:
+            self.word_suggestion_popup.hide()
+        else:
+            self._schedule_word_suggestions()
+
+    def _schedule_word_suggestions(self, *_args):
+        if not self.word_suggestions_enabled:
+            self.word_suggestion_popup.hide()
+            return
+        QTimer.singleShot(0, self._update_word_suggestions)
+
+    def _update_word_suggestions(self):
+        if (not self.word_suggestions_enabled or not self.isEnabled() or
+                self.textCursor().hasSelection()):
+            self.word_suggestion_popup.hide()
+            return
+
+        cursor = self.textCursor()
+        block = cursor.block()
+        line = block.text()
+        offset = max(0, min(cursor.position() - block.position(), len(line)))
+        prefix_match = re.search(r"[A-Za-z]+$", line[:offset])
+        if not prefix_match:
+            self.word_suggestion_popup.hide()
+            return
+        if offset < len(line) and (line[offset].isalpha() or line[offset] == "'"):
+            self.word_suggestion_popup.hide()
+            return
+
+        prefix = prefix_match.group(0)
+        words = get_word_suggestion_index().suggest(prefix, limit=3)
+        if not words:
+            self.word_suggestion_popup.hide()
+            return
+
+        self.word_suggestion_popup.setMinimumSize(0, 0)
+        while self.word_suggestion_layout.count():
+            item = self.word_suggestion_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self._suggestion_buttons = []
+        self._suggestion_index = 0
+        for suggestion in words:
+            button = QToolButton(self.word_suggestion_popup)
+            button.setText(suggestion)
+            button.setToolTip(f"Insert '{suggestion}' (Tab)")
+            button.setAccessibleName(f"Use suggestion {suggestion}")
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFixedSize(max(44, button.fontMetrics().horizontalAdvance(suggestion) + 20), 27)
+            button.clicked.connect(
+                lambda _checked=False, word=suggestion: self._accept_word_suggestion(word)
+            )
+            self.word_suggestion_layout.addWidget(button)
+            self._suggestion_buttons.append(button)
+
+        self._style_word_suggestion_buttons()
+        self.word_suggestion_layout.activate()
+        margins = self.word_suggestion_layout.contentsMargins()
+        popup_width = (
+            margins.left() + margins.right() +
+            sum(button.width() for button in self._suggestion_buttons) +
+            self.word_suggestion_layout.spacing() * max(0, len(self._suggestion_buttons) - 1) + 2
+        )
+        popup_height = margins.top() + margins.bottom() + max(
+            (button.height() for button in self._suggestion_buttons), default=27
+        ) + 2
+        popup_size = QSize(popup_width, popup_height)
+        self.word_suggestion_popup.setMinimumSize(popup_size)
+        self.word_suggestion_popup.resize(popup_size)
+        caret = self.cursorRect(cursor)
+        caret_in_editor = self.viewport().mapTo(self, caret.topLeft())
+        x = max(4, min(caret_in_editor.x() - 4,
+                       self.width() - self.word_suggestion_popup.width() - 4))
+        y = caret_in_editor.y() - self.word_suggestion_popup.height() - 7
+        if y < 2:
+            y = caret_in_editor.y() + caret.height() + 7
+        y = max(2, min(y, self.height() - self.word_suggestion_popup.height() - 2))
+        self.word_suggestion_popup.move(x, y)
+        self.word_suggestion_popup.show()
+        self.word_suggestion_popup.raise_()
+
+    def _style_word_suggestion_buttons(self):
+        tokens = get_tokens(getattr(self, "_current_theme", "dark"))
+        for index, button in enumerate(self._suggestion_buttons):
+            background = tokens.action_primary_bg if index == self._suggestion_index else "transparent"
+            foreground = tokens.action_primary_text if index == self._suggestion_index else tokens.text_primary
+            button.setStyleSheet(
+                f"QToolButton {{ border: none; border-radius: 6px; padding: 4px 8px; "
+                f"color: {foreground}; background: {background}; font-size: 12px; }}"
+                f"QToolButton:hover {{ background: {tokens.bg_surface_hover}; color: {tokens.text_primary}; }}"
+            )
+
+    def _accept_word_suggestion(self, suggestion: str):
+        cursor = self.textCursor()
+        block = cursor.block()
+        line = block.text()
+        offset = max(0, min(cursor.position() - block.position(), len(line)))
+        prefix_match = re.search(r"[A-Za-z]+$", line[:offset])
+        if not prefix_match:
+            self.word_suggestion_popup.hide()
+            return
+
+        prefix = prefix_match.group(0)
+        if prefix.isupper():
+            suggestion = suggestion.upper()
+        elif prefix[:1].isupper():
+            suggestion = suggestion.capitalize()
+        start = block.position() + prefix_match.start()
+        cursor.setPosition(start)
+        cursor.setPosition(block.position() + offset, QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(suggestion + " ")
+        self.setTextCursor(cursor)
+        self.word_suggestion_popup.hide()
+
+    def _move_word_suggestion(self, direction: int):
+        if not self._suggestion_buttons:
+            return
+        self._suggestion_index = (self._suggestion_index + direction) % len(self._suggestion_buttons)
+        self._style_word_suggestion_buttons()
+
+    def _apply_word_suggestion_theme(self, theme: str):
+        if not hasattr(self, "word_suggestion_popup"):
+            return
+        tokens = get_tokens(theme)
+        self.word_suggestion_popup.setStyleSheet(
+            f"QFrame#wordSuggestionPopup {{ background: {tokens.bg_surface_elevated}; "
+            f"border: 1px solid {tokens.border_medium}; border-radius: 9px; }}"
+        )
+        self._style_word_suggestion_buttons()
 
     def _on_selection_changed(self):
         cursor = self.textCursor()
         if cursor.hasSelection() and cursor.selectedText().strip():
+            self.word_suggestion_popup.hide()
             self.bubble.update_states(cursor.charFormat())
             rect = self.cursorRect(cursor)
             b_width = self.bubble.width()
@@ -338,8 +503,10 @@ class RichTextEditWithAI(QTextEdit):
                 if safe_url:
                     QDesktopServices.openUrl(QUrl(safe_url))
                 event.accept()
+                self.word_suggestion_popup.hide()
                 return
         super().mousePressEvent(event)
+        self.word_suggestion_popup.hide()
 
     def insertFromMimeData(self, source):
         """Paste only sanitized rich text; plain text continues through Qt normally."""
@@ -460,8 +627,30 @@ class RichTextEditWithAI(QTextEdit):
         event.ignore()
 
     def keyPressEvent(self, event: QKeyEvent):
+        if self.word_suggestion_popup.isVisible():
+            if event.key() == Qt.Key.Key_Down:
+                self._move_word_suggestion(1)
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Up:
+                self._move_word_suggestion(-1)
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Tab:
+                if self._suggestion_buttons:
+                    self._accept_word_suggestion(
+                        self._suggestion_buttons[self._suggestion_index].text()
+                    )
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Escape:
+                self.word_suggestion_popup.hide()
+                event.accept()
+                return
+
         # Keyboard zoom shortcuts: Ctrl++, Ctrl+=, Ctrl+-, Ctrl+0
         if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier):
+            self.word_suggestion_popup.hide()
             if event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
                 self.zoom_in_requested.emit()
                 event.accept()
@@ -486,8 +675,19 @@ class RichTextEditWithAI(QTextEdit):
                 event.accept()
                 return
         super().keyPressEvent(event)
+        if (event.text() and not event.modifiers() & (
+                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier |
+                Qt.KeyboardModifier.AltModifier
+        )) or event.key() in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete):
+            self._schedule_word_suggestions()
+        else:
+            self.word_suggestion_popup.hide()
         if hasattr(self, "editor") and self.editor and hasattr(self.editor, "ensure_cursor_visible"):
             self.editor.ensure_cursor_visible()
+
+    def focusOutEvent(self, event):
+        self.word_suggestion_popup.hide()
+        super().focusOutEvent(event)
 
     def contextMenuEvent(self, event):
         menu = self.createStandardContextMenu()
@@ -541,6 +741,7 @@ class RichTextEditWithAI(QTextEdit):
             self.bubble.set_theme(theme)
         if hasattr(self, "link_preview") and self.link_preview:
             self.link_preview.set_theme(theme)
+        self._apply_word_suggestion_theme(theme)
 
         doc = self.document()
         if doc:
@@ -817,8 +1018,8 @@ class DocumentEditor(QWidget):
         # Zoom Controls (Word-style: Perfect 24x24 Squares)
         self.btn_zoom_out = QToolButton()
         self.btn_zoom_out.setFixedSize(24, 24)
-        self.btn_zoom_out.setText("−")
         self.btn_zoom_out.setToolTip("Zoom Out (Ctrl+-)")
+        self.btn_zoom_out.setAccessibleName("Zoom out")
         self.btn_zoom_out.clicked.connect(self.zoom_out)
         info_layout.addWidget(self.btn_zoom_out)
 
@@ -832,8 +1033,8 @@ class DocumentEditor(QWidget):
 
         self.btn_zoom_in = QToolButton()
         self.btn_zoom_in.setFixedSize(24, 24)
-        self.btn_zoom_in.setText("+")
         self.btn_zoom_in.setToolTip("Zoom In (Ctrl++)")
+        self.btn_zoom_in.setAccessibleName("Zoom in")
         self.btn_zoom_in.clicked.connect(self.zoom_in)
         info_layout.addWidget(self.btn_zoom_in)
 
@@ -880,6 +1081,13 @@ class DocumentEditor(QWidget):
         self.lbl_page_info.setStyleSheet(f"color: {tokens.text_muted}; font-size: 11px; margin-right: 14px; background: transparent;")
         self.lbl_status.setStyleSheet(f"color: {tokens.success}; font-size: 11px; font-weight: 500; background: transparent;")
         self.sep.setStyleSheet(f"background-color: {tokens.border_medium}; margin: 4px 8px; border: none;")
+
+        self.btn_zoom_out.setIcon(get_fa_icon("minus", theme, 12))
+        self.btn_zoom_out.setIconSize(QSize(12, 12))
+        self.btn_zoom_out.setText("")
+        self.btn_zoom_in.setIcon(get_fa_icon("plus", theme, 12))
+        self.btn_zoom_in.setIconSize(QSize(12, 12))
+        self.btn_zoom_in.setText("")
 
         btn_tool_style = f"""
             QToolButton {{
@@ -1073,16 +1281,6 @@ class DocumentEditor(QWidget):
             return
         page = self.pages[index]
 
-        base_page_h = 794 if self.current_page_size == "A5" else 1123
-        desk_gap = 24
-        target_scene_y = 20 + index * (base_page_h + desk_gap)
-
-        if hasattr(self, "canvas_view") and self.canvas_view:
-            v_bar = self.canvas_view.verticalScrollBar()
-            if v_bar:
-                factor = self.canvas_view.zoom_percent() / 100.0
-                v_bar.setValue(int(target_scene_y * factor))
-
         doc = self.text_edit.document()
         cursor = QTextCursor(doc)
         cursor.setPosition(max(0, min(page.start_pos, doc.characterCount() - 1)))
@@ -1187,6 +1385,59 @@ class DocumentEditor(QWidget):
         else:
             self._do_check_auto_overflow()
 
+    @staticmethod
+    def _mark_auto_page_break(block_format: QTextBlockFormat, split_paragraph=False):
+        block_format.setProperty(AUTO_PAGE_BREAK_PROPERTY, True)
+        block_format.setProperty(AUTO_PAGE_BREAK_SPLIT_PROPERTY, bool(split_paragraph))
+        block_format.setProperty(AUTO_PAGE_BREAK_MARGIN_PROPERTY, block_format.topMargin())
+
+    def _mark_legacy_auto_page_breaks(self):
+        """Upgrade saved pagination breaks to reflowable breaks.
+
+        Older note HTML does not carry our user property. Preserve an explicit
+        empty page at the end, while treating other legacy breaks as automatic.
+        """
+        doc = self.text_edit.document()
+        last_page_start = self.pages[-1].start_pos if self.pages else -1
+        block = doc.begin()
+        while block.isValid():
+            next_block = block.next()
+            fmt = block.blockFormat()
+            if (block.position() > 0 and
+                    fmt.pageBreakPolicy() & QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore and
+                    block.position() != last_page_start):
+                fmt.setProperty(AUTO_PAGE_BREAK_PROPERTY, True)
+                fmt.setProperty(AUTO_PAGE_BREAK_MARGIN_PROPERTY, 0.0)
+                cur = QTextCursor(block)
+                cur.setBlockFormat(fmt)
+            block = next_block
+
+    def _clear_auto_page_breaks(self):
+        """Remove stale generated breaks before measuring the current flow."""
+        doc = self.text_edit.document()
+        block = doc.begin()
+        while block.isValid():
+            next_block = block.next()
+            fmt = block.blockFormat()
+            if fmt.property(AUTO_PAGE_BREAK_PROPERTY):
+                joins_split = bool(fmt.property(AUTO_PAGE_BREAK_SPLIT_PROPERTY))
+                policy = fmt.pageBreakPolicy()
+                policy = QTextFormat.PageBreakFlag(
+                    int(policy) & ~int(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                )
+                fmt.setPageBreakPolicy(policy)
+                original_margin = fmt.property(AUTO_PAGE_BREAK_MARGIN_PROPERTY)
+                fmt.setTopMargin(float(original_margin or 0.0))
+                fmt.clearProperty(AUTO_PAGE_BREAK_PROPERTY)
+                fmt.clearProperty(AUTO_PAGE_BREAK_SPLIT_PROPERTY)
+                fmt.clearProperty(AUTO_PAGE_BREAK_MARGIN_PROPERTY)
+                cur = QTextCursor(block)
+                cur.setBlockFormat(fmt)
+                if joins_split:
+                    cur.movePosition(QTextCursor.MoveOperation.StartOfBlock)
+                    cur.deletePreviousChar()
+            block = next_block
+
     def _do_check_auto_overflow(self):
         if not hasattr(self, "text_edit") or not self.text_edit.document():
             return
@@ -1202,6 +1453,7 @@ class DocumentEditor(QWidget):
         recheck_depth = getattr(self, "_pagination_recheck_depth", 0)
         needs_recheck = False
         try:
+            self._clear_auto_page_breaks()
             self._refresh_pages_model()
 
             base_page_h = 794 if self.current_page_size == "A5" else 1123
@@ -1295,6 +1547,7 @@ class DocumentEditor(QWidget):
                                     cur.joinPreviousEditBlock()
                                     bf = QTextBlockFormat()
                                     bf.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                                    self._mark_auto_page_break(bf, split_paragraph=True)
                                     next_page_idx = curr_page + 1
                                     next_page_top = next_page_idx * (base_page_h + desk_gap)
                                     prev_line = block_layout.lineAt(line_idx - 1)
@@ -1317,6 +1570,7 @@ class DocumentEditor(QWidget):
                         cur.joinPreviousEditBlock()
                         next_fmt = next_block.blockFormat()
                         next_fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                        self._mark_auto_page_break(next_fmt)
                         next_page_idx = curr_page + 1
                         next_page_top = next_page_idx * (base_page_h + desk_gap)
                         needed_margin = max(0, int(round(next_page_top - block_bottom)))
@@ -1334,6 +1588,7 @@ class DocumentEditor(QWidget):
                             cur.joinPreviousEditBlock()
                             fmt = block.blockFormat()
                             fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                            self._mark_auto_page_break(fmt)
                             next_page_idx = curr_page + 1
                             next_page_top = next_page_idx * (base_page_h + desk_gap)
                             prev_bottom = layout.blockBoundingRect(prev_block).bottom() if (prev_block and prev_block.isValid()) else 0.0
@@ -1348,6 +1603,7 @@ class DocumentEditor(QWidget):
                             cur.joinPreviousEditBlock()
                             bf = QTextBlockFormat()
                             bf.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                            self._mark_auto_page_break(bf)
                             next_page_idx = curr_page + 1
                             next_page_top = next_page_idx * (base_page_h + desk_gap)
                             needed_margin = max(0, int(round(next_page_top - block_bottom)))
@@ -1419,17 +1675,20 @@ class DocumentEditor(QWidget):
         self.ensure_cursor_visible()
 
     def ensure_cursor_visible(self):
-        if not hasattr(self, "canvas_view") or not self.canvas_view:
+        if not hasattr(self, "canvas_view") or not self.canvas_view or not self.canvas_view.proxy:
             return
         cursor = self.text_edit.textCursor()
         rect = self.text_edit.cursorRect(cursor)
-        top_mm, _, left_mm, _ = self.current_margins_mm
-        px_per_mm = 96 / 25.4
-        left_px = max(10, int(round(left_mm * px_per_mm)))
-        top_px = max(10, int(round(top_mm * px_per_mm)))
-        scene_x = 40 + left_px + rect.x()
-        scene_y = 20 + top_px + rect.y()
-        scene_rect = QRectF(scene_x - 20, scene_y - 20, max(40, rect.width() + 40), rect.height() + 50)
+        # cursorRect is in the editor viewport's coordinates. Mapping through
+        # the embedded widget and scene avoids double-counting paper margins.
+        viewport = self.text_edit.viewport()
+        proxy = self.canvas_view.proxy
+        viewport_origin = proxy.subWidgetRect(viewport).topLeft()
+        top_left = viewport_origin + QPointF(rect.left(), rect.top())
+        bottom_right = viewport_origin + QPointF(rect.right(), rect.bottom())
+        proxy_rect = QRectF(top_left, bottom_right).normalized()
+        scene_rect = proxy.mapRectToScene(proxy_rect)
+        scene_rect.adjust(-20, -20, 20, 30)
         self.canvas_view.ensureVisible(scene_rect, 20, 30)
 
     def _on_viewport_resized(self):
@@ -1521,6 +1780,7 @@ class DocumentEditor(QWidget):
             last_block = self.text_edit.document().findBlock(self.pages[-1].start_pos)
             if last_block.isValid():
                 self._manual_empty_page_blocks.append(last_block)
+        self._mark_legacy_auto_page_breaks()
         self._do_check_auto_overflow()
         self._update_card_geometry()
         self.set_saved_status("Saved")
@@ -1537,7 +1797,32 @@ class DocumentEditor(QWidget):
         return "Untitled Note"
 
     def get_html(self) -> str:
-        return self.text_edit.toHtml()
+        # Pagination is derived from content and should not become a permanent
+        # hard break in saved HTML. Explicit user page breaks remain intact.
+        doc = self.text_edit.document().clone()
+        block = doc.begin()
+        while block.isValid():
+            next_block = block.next()
+            fmt = block.blockFormat()
+            if fmt.property(AUTO_PAGE_BREAK_PROPERTY):
+                joins_split = bool(fmt.property(AUTO_PAGE_BREAK_SPLIT_PROPERTY))
+                policy = QTextFormat.PageBreakFlag(
+                    int(fmt.pageBreakPolicy()) &
+                    ~int(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                )
+                fmt.setPageBreakPolicy(policy)
+                original_margin = fmt.property(AUTO_PAGE_BREAK_MARGIN_PROPERTY)
+                fmt.setTopMargin(float(original_margin or 0.0))
+                fmt.clearProperty(AUTO_PAGE_BREAK_PROPERTY)
+                fmt.clearProperty(AUTO_PAGE_BREAK_SPLIT_PROPERTY)
+                fmt.clearProperty(AUTO_PAGE_BREAK_MARGIN_PROPERTY)
+                cursor = QTextCursor(block)
+                cursor.setBlockFormat(fmt)
+                if joins_split:
+                    cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
+                    cursor.deletePreviousChar()
+            block = next_block
+        return doc.toHtml()
 
     def get_plain_text(self) -> str:
         return self.text_edit.toPlainText()
