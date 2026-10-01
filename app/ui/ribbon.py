@@ -17,6 +17,7 @@ from app.ui.color_palette import ColorPaletteMenu
 from app.ui.icons import get_fa_icon, get_list_icon, get_line_spacing_icon, get_text_case_icon, create_color_bar_icon
 from app.ui.font_text_widget import FontTextInputWidget
 from app.config import config
+from app.core.rich_text_security import insert_safe_link
 
 
 class ElidedComboBox(QComboBox):
@@ -1060,45 +1061,73 @@ class RibbonBar(QToolBar):
     def _change_case(self, case_type: str):
         cursor = self.editor.textCursor()
         if not cursor.hasSelection():
+            cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+        if not cursor.hasSelection() or not cursor.selectedText():
             return
-        text = cursor.selectedText()
-        if not text:
+        doc = cursor.document()
+        selection_start = cursor.selectionStart()
+        selection_end = cursor.selectionEnd()
+        char_records = []
+        title_word_start = True
+        sentence_start = True
+        block = doc.findBlock(selection_start)
+        while block.isValid() and block.position() <= selection_end:
+            iterator = block.begin()
+            while not iterator.atEnd():
+                fragment = iterator.fragment()
+                if fragment.isValid():
+                    fragment_pos = fragment.position()
+                    for char in fragment.text():
+                        char_end = fragment_pos + (2 if ord(char) > 0xFFFF else 1)
+                        if char_end > selection_start and fragment_pos < selection_end:
+                            if case_type == "upper":
+                                changed = char.upper()
+                            elif case_type == "lower":
+                                changed = char.lower()
+                            elif case_type == "toggle":
+                                changed = char.swapcase()
+                            elif case_type == "capitalize_each_word":
+                                is_word = char.isalnum()
+                                changed = char.title() if is_word and title_word_start else (char.lower() if is_word else char)
+                                title_word_start = not is_word and char not in "'’"
+                            elif case_type == "sentence":
+                                if char.isalpha():
+                                    changed = char.upper() if sentence_start else char.lower()
+                                    sentence_start = False
+                                else:
+                                    changed = char
+                                    if char in ".?!":
+                                        sentence_start = True
+                            else:
+                                changed = char
+                            char_records.append((max(fragment_pos, selection_start), min(char_end, selection_end), changed, fragment.charFormat()))
+                        fragment_pos = char_end
+                iterator += 1
+            if case_type == "sentence":
+                sentence_start = True
+            block = block.next()
+
+        if not char_records:
             return
-
-        if case_type == "upper":
-            new_text = text.upper()
-        elif case_type == "lower":
-            new_text = text.lower()
-        elif case_type == "capitalize_each_word":
-            def _cap_word(match):
-                word = match.group(0)
-                if "'" in word:
-                    parts = word.split("'", 1)
-                    return parts[0].capitalize() + "'" + parts[1].lower()
-                elif "\u2019" in word:
-                    parts = word.split("\u2019", 1)
-                    return parts[0].capitalize() + "\u2019" + parts[1].lower()
-                return word.capitalize()
-            new_text = re.sub(r"[A-Za-z]+(?:'[A-Za-z]+)?", _cap_word, text)
-        elif case_type == "sentence":
-            lowered = text.lower()
-            new_text = re.sub(
-                r'(^|[.?!]\s+|\n\s*|\u2029\s*)([a-z])',
-                lambda m: m.group(1) + m.group(2).upper(),
-                lowered
-            )
-        elif case_type == "toggle":
-            new_text = text.swapcase()
-        else:
-            new_text = text
-
+        # Combine adjacent characters with identical formats and edit right to
+        # left, preserving paragraph structure and mixed formatting runs.
+        runs = []
+        for start, end, changed, fmt in char_records:
+            if runs and runs[-1][1] == start and runs[-1][3] == fmt:
+                runs[-1] = (runs[-1][0], end, runs[-1][2] + changed, fmt)
+            else:
+                runs.append((start, end, changed, fmt))
+        total_delta = sum(len(value.encode("utf-16-le")) // 2 - (end - start) for start, end, value, _fmt in runs)
         cursor.beginEditBlock()
-        sel_start = cursor.selectionStart()
-        cursor.insertText(new_text)
-        cursor.setPosition(sel_start)
-        cursor.setPosition(sel_start + len(new_text), QTextCursor.MoveMode.KeepAnchor)
-        self.editor.setTextCursor(cursor)
+        for start, end, replacement, fmt in reversed(runs):
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            cursor.insertText(replacement, fmt)
         cursor.endEditBlock()
+        restored = QTextCursor(doc)
+        restored.setPosition(selection_start)
+        restored.setPosition(max(selection_start, selection_end + total_delta), QTextCursor.MoveMode.KeepAnchor)
+        self.editor.setTextCursor(restored)
 
     def _set_line_spacing(self, factor: float):
         cursor = self.editor.textCursor()
@@ -1237,10 +1266,7 @@ class RibbonBar(QToolBar):
         dialog = InsertHyperlinkDialog(selected_text=selected_text, parent=self)
         if dialog.exec():
             display_text, url = dialog.get_link_data()
-            safe_url = html.escape(url, quote=True)
-            safe_text = html.escape(display_text)
-            markup = f'<a href="{safe_url}" style="color: #4f46e5; text-decoration: underline;">{safe_text}</a>'
-            cursor.insertHtml(markup)
+            insert_safe_link(self.editor, display_text, url)
 
     # --- Page Setup & Margins Handlers ---
     def _on_page_size_changed(self, text: str):

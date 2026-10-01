@@ -8,7 +8,7 @@ from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QUrl, QSize, QPoint, QRectF
 from PyQt6.QtGui import (
     QTextOption, QTextDocument, QKeyEvent, QMouseEvent, QWheelEvent,
     QTextCharFormat, QTextCursor, QTextBlockFormat, QTextFormat,
-    QFont, QColor, QDesktopServices, QPainter, QPen, QResizeEvent
+    QFont, QColor, QDesktopServices, QPainter, QResizeEvent
 )
 from app.config import config
 from app.ui.canvas import DocumentCanvasView
@@ -17,6 +17,7 @@ from app.ui.color_palette import ColorPaletteMenu
 from app.ui.icons import get_fa_icon, create_color_bar_icon
 from app.ui.style import get_tokens
 from app.ui.pages_panel import PagesPanel
+from app.core.rich_text_security import safe_link_url, sanitize_rich_html, insert_safe_link
 
 
 def format_ai_text_to_html(raw: str) -> str:
@@ -307,9 +308,9 @@ class RichTextEditWithAI(QTextEdit):
     def _check_cursor_link(self):
         cursor = self.textCursor()
         fmt = cursor.charFormat()
-        if fmt.isAnchor() and fmt.anchorHref():
+        if fmt.isAnchor() and safe_link_url(fmt.anchorHref()):
             rect = self.cursorRect(cursor)
-            self.link_preview.show_preview(fmt.anchorHref(), rect.x(), rect.y())
+            self.link_preview.show_preview(safe_link_url(fmt.anchorHref()), rect.x(), rect.y())
         else:
             if not self.link_preview.underMouse():
                 self.link_preview.hide()
@@ -320,9 +321,9 @@ class RichTextEditWithAI(QTextEdit):
         fmt = cursor.charFormat()
         fmt.setAnchor(False)
         fmt.setAnchorHref("")
-        fmt.setForeground(QColor("#1e293b"))
         fmt.setFontUnderline(False)
         cursor.mergeCharFormat(fmt)
+        self.setTextCursor(cursor)
         self.link_preview.hide()
 
     def mousePressEvent(self, event: QMouseEvent):
@@ -333,12 +334,22 @@ class RichTextEditWithAI(QTextEdit):
         if event.button() == Qt.MouseButton.LeftButton and event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier):
             anchor = self.anchorAt(event.pos())
             if anchor:
-                url = QUrl(anchor)
-                if url.scheme().lower() in ("http", "https", "mailto"):
-                    QDesktopServices.openUrl(url)
+                safe_url = safe_link_url(anchor)
+                if safe_url:
+                    QDesktopServices.openUrl(QUrl(safe_url))
                 event.accept()
                 return
         super().mousePressEvent(event)
+
+    def insertFromMimeData(self, source):
+        """Paste only sanitized rich text; plain text continues through Qt normally."""
+        if source and source.hasHtml():
+            safe_html = sanitize_rich_html(source.html())
+            cursor = self.textCursor()
+            cursor.insertHtml(safe_html)
+            self.setTextCursor(cursor)
+            return
+        super().insertFromMimeData(source)
 
     def _toggle_bold_selection(self):
         cursor = self.textCursor()
@@ -422,7 +433,6 @@ class RichTextEditWithAI(QTextEdit):
     def _clear_formatting_selection(self):
         cursor = self.textCursor()
         if cursor.hasSelection():
-            tokens = get_tokens(getattr(self, "_current_theme", "dark"))
             default_fmt = QTextCharFormat()
             default_fmt.setFontFamilies(["Segoe UI"])
             default_fmt.setFontPointSize(11.0)
@@ -443,14 +453,7 @@ class RichTextEditWithAI(QTextEdit):
         dialog = InsertHyperlinkDialog(selected_text=selected_text, parent=self)
         if dialog.exec():
             display_text, url = dialog.get_link_data()
-            if not display_text or not url:
-                return
-            safe_href = html.escape(url, quote=True)
-            safe_text = html.escape(display_text)
-            markup = (
-                f'<a href="{safe_href}" style="color: #4f46e5; text-decoration: underline;">{safe_text}</a>'
-            )
-            cursor.insertHtml(markup)
+            insert_safe_link(self, display_text, url)
 
     def wheelEvent(self, event: QWheelEvent):
         # Forward mouse wheel events to the parent canvas view for desk zooming and scrolling
@@ -574,10 +577,8 @@ class RichTextEditWithAI(QTextEdit):
         """)
         self.viewport().setStyleSheet("background: transparent; background-color: transparent;")
 
-        cursor = self.textCursor()
-        fmt = cursor.charFormat()
-        fmt.setForeground(QColor("#1e293b"))
-        self.setCurrentCharFormat(fmt)
+        # Theme changes are presentation-only. Rewriting the document HTML here
+        # would reset selections and can clear the user's undo/redo history.
 
 
 class Page:
@@ -720,6 +721,7 @@ class DocumentEditor(QWidget):
         self._suspend_modified = False
         self._is_paginating = False
         self.pages: list[Page] = []
+        self._manual_empty_page_blocks = []
         self.pages_panel = None
         self._overflow_timer = QTimer(self)
         self._overflow_timer.setSingleShot(True)
@@ -867,16 +869,6 @@ class DocumentEditor(QWidget):
             self.pages_panel.set_theme(theme)
         if hasattr(self, "text_edit") and self.text_edit:
             self.text_edit.apply_theme(theme)
-            current_html = self.text_edit.toHtml()
-            cleaned_html = clean_html_backgrounds(current_html, theme)
-            if cleaned_html != current_html:
-                cursor_pos = self.text_edit.textCursor().position()
-                self._suspend_modified = True
-                self.text_edit.setHtml(cleaned_html)
-                self._suspend_modified = False
-                cursor = self.text_edit.textCursor()
-                cursor.setPosition(min(cursor_pos, max(0, self.text_edit.document().characterCount() - 1)))
-                self.text_edit.setTextCursor(cursor)
         tokens = get_tokens(theme)
         self.info_bar.setStyleSheet(f"""
             QWidget#editorInfoBar {{
@@ -1127,6 +1119,8 @@ class DocumentEditor(QWidget):
 
         cursor.insertBlock(block_format)
         cursor.endEditBlock()
+        manual_block = cursor.block()
+        self._manual_empty_page_blocks.append(manual_block)
 
         self.text_edit.setTextCursor(cursor)
         self._refresh_pages_model()
@@ -1142,6 +1136,11 @@ class DocumentEditor(QWidget):
 
         page = self.pages[index]
         doc = self.text_edit.document()
+        page_block = doc.findBlock(page.start_pos)
+        self._manual_empty_page_blocks = [
+            block for block in self._manual_empty_page_blocks
+            if block.isValid() and block != page_block
+        ]
         cursor = QTextCursor(doc)
         cursor.beginEditBlock()
 
@@ -1154,7 +1153,7 @@ class DocumentEditor(QWidget):
             if first_block.isValid():
                 cur_first = QTextCursor(first_block)
                 fmt = first_block.blockFormat()
-                fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_None)
+                fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag(0))
                 fmt.setTopMargin(0)
                 cur_first.setBlockFormat(fmt)
         else:
@@ -1177,6 +1176,12 @@ class DocumentEditor(QWidget):
         """Monitors content height and handles Word-style auto page creation and deletion."""
         if self._suspend_modified or self._is_paginating or not hasattr(self, "text_edit"):
             return
+        current_block = self.text_edit.textCursor().block()
+        if current_block.isValid() and current_block.text().strip():
+            self._manual_empty_page_blocks = [
+                block for block in self._manual_empty_page_blocks
+                if block.isValid() and block != current_block
+            ]
         if hasattr(self, "_overflow_timer"):
             self._overflow_timer.start(50)
         else:
@@ -1194,10 +1199,11 @@ class DocumentEditor(QWidget):
             return
 
         self._is_paginating = True
+        recheck_depth = getattr(self, "_pagination_recheck_depth", 0)
+        needs_recheck = False
         try:
             self._refresh_pages_model()
 
-            base_page_w = 559 if self.current_page_size == "A5" else 794
             base_page_h = 794 if self.current_page_size == "A5" else 1123
             desk_gap = 24
 
@@ -1207,23 +1213,29 @@ class DocumentEditor(QWidget):
             bottom_px = max(10, int(round(bottom_mm * px_per_mm)))
             content_h = base_page_h - top_px - bottom_px
 
-            cursor_pos = self.text_edit.textCursor().position()
-
             # 1. Auto-remove trailing empty page if content no longer overflows:
             # Only if empty and at the end — never auto-delete a page with content,
-            # never delete page 1, and NEVER auto-delete if cursor is currently on that page!
+            # never delete page 1. A cursor at the now-empty trailing page must
+            # not prevent the document from collapsing it after content deletion.
             if len(self.pages) > 1:
                 last_page = self.pages[-1]
                 prev_page = self.pages[-2]
-                cursor_on_last_page = (last_page.start_pos <= cursor_pos <= last_page.end_pos + 1)
-                if not cursor_on_last_page and last_page.is_empty():
+                if last_page.is_empty():
+                    last_break = doc.findBlock(last_page.start_pos)
+                    is_explicit_blank_page = any(
+                        block.isValid() and block == last_break
+                        for block in self._manual_empty_page_blocks
+                    )
+                    if is_explicit_blank_page:
+                        last_page = None
+                if last_page is not None and last_page.is_empty():
                     if prev_page.get_content_height() <= content_h:
                         block = doc.findBlock(last_page.start_pos)
                         if block.isValid():
                             cur = QTextCursor(block)
-                            cur.beginEditBlock()
+                            cur.joinPreviousEditBlock()
                             fmt = block.blockFormat()
-                            fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_None)
+                            fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag(0))
                             fmt.setTopMargin(0)
                             cur.setBlockFormat(fmt)
                             if block.length() <= 1 and block.position() > 0:
@@ -1240,7 +1252,10 @@ class DocumentEditor(QWidget):
             block = doc.begin()
             prev_block = None
             splits_count = 0
-            max_splits = 200
+            # A fixed split cap truncated very large documents. Every split
+            # consumes at least one document position, so the document length
+            # is a finite progress bound for this pagination pass.
+            max_splits = max(200, doc.characterCount())
 
             while block.isValid() and splits_count < max_splits:
                 fmt = block.blockFormat()
@@ -1255,7 +1270,7 @@ class DocumentEditor(QWidget):
                         expected_margin = max(0, int(round(page_top_y - prev_bottom)))
                         if fmt.topMargin() != expected_margin:
                             cur = QTextCursor(block)
-                            cur.beginEditBlock()
+                            cur.joinPreviousEditBlock()
                             fmt.setTopMargin(expected_margin)
                             cur.setBlockFormat(fmt)
                             cur.endEditBlock()
@@ -1277,7 +1292,7 @@ class DocumentEditor(QWidget):
                                     split_pos = block.position() + line.textStart()
                                     cur = QTextCursor(doc)
                                     cur.setPosition(split_pos)
-                                    cur.beginEditBlock()
+                                    cur.joinPreviousEditBlock()
                                     bf = QTextBlockFormat()
                                     bf.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
                                     next_page_idx = curr_page + 1
@@ -1299,7 +1314,7 @@ class DocumentEditor(QWidget):
                     next_block = block.next()
                     if next_block.isValid():
                         cur = QTextCursor(next_block)
-                        cur.beginEditBlock()
+                        cur.joinPreviousEditBlock()
                         next_fmt = next_block.blockFormat()
                         next_fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
                         next_page_idx = curr_page + 1
@@ -1316,7 +1331,7 @@ class DocumentEditor(QWidget):
                         # At the very end of document
                         if block.length() <= 1:
                             cur = QTextCursor(block)
-                            cur.beginEditBlock()
+                            cur.joinPreviousEditBlock()
                             fmt = block.blockFormat()
                             fmt.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
                             next_page_idx = curr_page + 1
@@ -1330,7 +1345,7 @@ class DocumentEditor(QWidget):
                         else:
                             cur = QTextCursor(block)
                             cur.movePosition(QTextCursor.MoveOperation.EndOfBlock)
-                            cur.beginEditBlock()
+                            cur.joinPreviousEditBlock()
                             bf = QTextBlockFormat()
                             bf.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
                             next_page_idx = curr_page + 1
@@ -1347,8 +1362,21 @@ class DocumentEditor(QWidget):
 
             self._refresh_pages_model()
             self._update_card_geometry()
+            # Adding a page break changes QTextDocument's layout lazily. A
+            # single scan can therefore place a few breaks using stale block
+            # geometry, then discover additional overflow only on the next
+            # scan. Finish the reflow before returning so page count and
+            # cursor navigation do not depend on a later timer/event.
+            needs_recheck = splits_count > 0
         finally:
             self._is_paginating = False
+
+        if needs_recheck and recheck_depth < 8:
+            self._pagination_recheck_depth = recheck_depth + 1
+            try:
+                self._do_check_auto_overflow()
+            finally:
+                self._pagination_recheck_depth = recheck_depth
 
     def _update_card_geometry(self):
         if not hasattr(self, "page_card") or not hasattr(self, "text_edit"):
@@ -1448,7 +1476,7 @@ class DocumentEditor(QWidget):
         self._update_page_info()
 
     def _update_page_info(self):
-        t, b, l, r = self.current_margins_mm
+        _, _, l, _ = self.current_margins_mm
         margin_label = "Normal" if l == 25 else ("Narrow" if l == 13 else ("Wide" if l == 50 else f"{l}mm"))
         page_count = len(getattr(self, "pages", [])) or 1
         current_page = self._current_page_number() if hasattr(self, "text_edit") else 1
@@ -1483,11 +1511,16 @@ class DocumentEditor(QWidget):
         self.title_input.setText(title)
         theme = getattr(self, "_current_theme", config.get("theme", "dark"))
         cleaned_html = clean_html_backgrounds(html_content, theme)
-        self.text_edit.setHtml(cleaned_html)
+        self.text_edit.setHtml(sanitize_rich_html(cleaned_html))
         self._update_stats()
         self.blockSignals(False)
         self._suspend_modified = False
         self._refresh_pages_model()
+        self._manual_empty_page_blocks = []
+        if len(self.pages) > 1 and self.pages[-1].is_empty():
+            last_block = self.text_edit.document().findBlock(self.pages[-1].start_pos)
+            if last_block.isValid():
+                self._manual_empty_page_blocks.append(last_block)
         self._do_check_auto_overflow()
         self._update_card_geometry()
         self.set_saved_status("Saved")
@@ -1520,7 +1553,7 @@ class DocumentEditor(QWidget):
 
     def insert_html(self, html: str):
         cursor = self.text_edit.textCursor()
-        cursor.insertHtml(html)
+        cursor.insertHtml(sanitize_rich_html(html))
         self.text_edit.setTextCursor(cursor)
 
     def append_text(self, text: str):

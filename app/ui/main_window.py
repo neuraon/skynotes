@@ -1,10 +1,11 @@
 import time
+from pathlib import Path
 from typing import Optional
 from PyQt6.QtWidgets import (
     QMainWindow, QSplitter, QStatusBar, QFileDialog, QMessageBox, QDialog
 )
 from PyQt6.QtCore import Qt, QTimer, QUrl
-from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices
+from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices, QIcon
 
 try:
     from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
@@ -30,7 +31,11 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Skynotes by Neuraon - Offline Word & Local AI")
+        self.setWindowTitle("SkyNotes by Neuraon - Offline Word & Local AI")
+        icon_path = Path(__file__).resolve().parent / "assets" / "skynotes-app-icon.ico"
+        if not icon_path.is_file():
+            icon_path = icon_path.with_suffix(".png")
+        self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(1380, 860)
         self.setMinimumSize(960, 600)
 
@@ -169,35 +174,41 @@ class MainWindow(QMainWindow):
         # Edit Menu
         menu_edit = menubar.addMenu("&Edit")
 
-        self.action_undo = QAction("&Undo", self)
+        self.action_undo = QAction("&Undo", self.editor.text_edit)
         self.action_undo.setShortcut(QKeySequence.StandardKey.Undo)
+        self.action_undo.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_undo.triggered.connect(self.editor.text_edit.undo)
         menu_edit.addAction(self.action_undo)
 
-        self.action_redo = QAction("&Redo", self)
+        self.action_redo = QAction("&Redo", self.editor.text_edit)
         self.action_redo.setShortcut(QKeySequence.StandardKey.Redo)
+        self.action_redo.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_redo.triggered.connect(self.editor.text_edit.redo)
         menu_edit.addAction(self.action_redo)
 
         menu_edit.addSeparator()
 
-        self.action_cut = QAction("Cu&t", self)
+        self.action_cut = QAction("Cu&t", self.editor.text_edit)
         self.action_cut.setShortcut(QKeySequence.StandardKey.Cut)
+        self.action_cut.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_cut.triggered.connect(self.editor.text_edit.cut)
         menu_edit.addAction(self.action_cut)
 
-        self.action_copy = QAction("&Copy", self)
+        self.action_copy = QAction("&Copy", self.editor.text_edit)
         self.action_copy.setShortcut(QKeySequence.StandardKey.Copy)
+        self.action_copy.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_copy.triggered.connect(self.editor.text_edit.copy)
         menu_edit.addAction(self.action_copy)
 
-        self.action_paste = QAction("&Paste", self)
+        self.action_paste = QAction("&Paste", self.editor.text_edit)
         self.action_paste.setShortcut(QKeySequence.StandardKey.Paste)
+        self.action_paste.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_paste.triggered.connect(self.editor.text_edit.paste)
         menu_edit.addAction(self.action_paste)
 
-        self.action_select_all = QAction("Select &All", self)
+        self.action_select_all = QAction("Select &All", self.editor.text_edit)
         self.action_select_all.setShortcut(QKeySequence.StandardKey.SelectAll)
+        self.action_select_all.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_select_all.triggered.connect(self.editor.text_edit.selectAll)
         menu_edit.addAction(self.action_select_all)
 

@@ -12,6 +12,7 @@ from app.ai.worker import AIInferenceWorker
 from app.config import config
 from app.ui.icons import get_fa_icon
 from app.ui.style import get_tokens
+from app.core.rich_text_security import sanitize_rich_html
 
 
 def format_ai_response_to_html(raw: str, theme: str = "dark") -> str:
@@ -382,7 +383,10 @@ class AIPanel(QFrame):
         tokens = get_tokens(self._current_theme)
 
         # Append to UI
-        self.chat_display.append(f"<b style='color: {tokens.action_primary_bg};'>You:</b> {user_prompt}<br/>")
+        self.chat_display.append(
+            f"<b style='color: {tokens.action_primary_bg};'>You:</b> "
+            f"{html.escape(user_prompt)}<br/>"
+        )
         self.chat_display.append(f"<b style='color: {tokens.success};'>AI:</b> ")
         self.response_start_pos = self.chat_display.textCursor().position()
 
@@ -416,7 +420,9 @@ class AIPanel(QFrame):
             cursor = self.chat_display.textCursor()
             cursor.setPosition(self.response_start_pos, QTextCursor.MoveMode.KeepAnchor)
             cursor.removeSelectedText()
-            cursor.insertHtml(formatted_html + f"<br/><hr style='border: 1px solid {tokens.border_medium};'/><br/>")
+            cursor.insertHtml(sanitize_rich_html(
+                formatted_html + f"<br/><hr style='border: 1px solid {tokens.border_medium};'/><br/>"
+            ))
             self.chat_display.setTextCursor(cursor)
         else:
             self.chat_display.append(f"<br/><hr style='border: 1px solid {tokens.border_medium};'/><br/>")
@@ -430,7 +436,10 @@ class AIPanel(QFrame):
 
     def _on_inference_error(self, err: str):
         tokens = get_tokens(self._current_theme)
-        self.chat_display.append(f"<br/><span style='color: {tokens.danger}; font-weight: 500;'>Error: {err}</span><br/>")
+        self.chat_display.append(
+            f"<br/><span style='color: {tokens.danger}; font-weight: 500;'>"
+            f"Error: {html.escape(err)}</span><br/>"
+        )
         self.btn_send.setEnabled(True)
         self.btn_stop.setEnabled(False)
 

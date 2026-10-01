@@ -6,6 +6,7 @@ from PyQt6.QtCore import Qt, pyqtSignal, QUrl
 from PyQt6.QtGui import QDesktopServices
 from app.config import config
 from app.ui.style import get_tokens
+from app.core.rich_text_security import safe_link_url
 
 
 class InsertHyperlinkDialog(QDialog):
@@ -52,6 +53,12 @@ class InsertHyperlinkDialog(QDialog):
         self.txt_url.setPlaceholderText("https://example.com")
         layout.addWidget(self.txt_url)
 
+        self.lbl_url_error = QLabel("")
+        self.lbl_url_error.setWordWrap(True)
+        self.lbl_url_error.setStyleSheet(f"color: {tokens.danger}; font-size: 11px; background: transparent;")
+        self.lbl_url_error.hide()
+        layout.addWidget(self.lbl_url_error)
+
         # Buttons
         btn_box = QHBoxLayout()
         btn_box.addStretch()
@@ -70,10 +77,19 @@ class InsertHyperlinkDialog(QDialog):
     def _on_submit(self):
         url = self.txt_url.text().strip()
         if not url or url == "https://":
+            self.lbl_url_error.setText("Enter a valid http, https, or mailto link.")
+            self.lbl_url_error.show()
             return
-        if not (url.startswith("http://") or url.startswith("https://") or url.startswith("mailto:")):
+        # Treat unqualified web addresses as HTTPS, but never rewrite an
+        # explicitly supplied unknown scheme such as javascript: or file:.
+        if ":" not in url.split("/", 1)[0]:
             url = "https://" + url
-            self.txt_url.setText(url)
+        safe_url = safe_link_url(url)
+        if not safe_url:
+            self.lbl_url_error.setText("Only valid http, https, and mailto links are allowed.")
+            self.lbl_url_error.show()
+            return
+        self.txt_url.setText(safe_url)
         self.accept()
 
     def get_link_data(self):
@@ -104,6 +120,7 @@ class FloatingLinkPreview(QFrame):
 
         self.lbl_url = QLabel("")
         self.lbl_url.setMaximumWidth(180)
+        self.lbl_url.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.lbl_url)
 
         self.btn_open = QPushButton("Open")
@@ -159,16 +176,22 @@ class FloatingLinkPreview(QFrame):
         self.apply_theme(theme)
 
     def show_preview(self, url: str, pos_x: int, pos_y: int):
-        self.current_url = url
-        display_url = url if len(url) <= 28 else url[:25] + "..."
+        safe_url = safe_link_url(url)
+        if not safe_url:
+            self.current_url = ""
+            self.hide()
+            return
+        self.current_url = safe_url
+        display_url = safe_url if len(safe_url) <= 28 else safe_url[:25] + "..."
         self.lbl_url.setText(display_url)
         self.move(max(10, pos_x), max(10, pos_y - 36))
         self.show()
         self.raise_()
 
     def _open_url(self):
-        if self.current_url:
-            QDesktopServices.openUrl(QUrl(self.current_url))
+        safe_url = safe_link_url(self.current_url)
+        if safe_url:
+            QDesktopServices.openUrl(QUrl(safe_url))
             self.hide()
 
     def _copy_url(self):
