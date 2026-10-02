@@ -478,12 +478,16 @@ class AIPanel(QFrame):
             self.txt_input.clear()
             return
 
-        history = self.conversation.relevant_history(resolved.topic)
+        # Greetings are fully isolated: no stale topic, no history, no document context.
+        is_greeting = resolved.intent == "greeting"
+        history = [] if is_greeting else self.conversation.relevant_history(resolved.topic)
         self.conversation.begin_turn(resolved)
         self._pending_conversation_turn = True
         self._response_topic = resolved.topic
-        use_web = requires_web_search(resolved.query) or (
-            resolved.is_followup and self.conversation.last_answer_used_web
+        use_web = (not is_greeting) and (
+            requires_web_search(resolved.query) or (
+                resolved.is_followup and self.conversation.last_answer_used_web
+            )
         )
         if use_web:
             self._start_web_request(
@@ -492,8 +496,12 @@ class AIPanel(QFrame):
             )
         else:
             self._run_inference(
-                user_prompt=resolved.query, action_id=None, note_data=note_data,
-                display_prompt=prompt, conversation_history=history, conversation_turn=True,
+                user_prompt=resolved.query,
+                action_id="greeting" if is_greeting else None,
+                note_data={} if is_greeting else note_data,
+                display_prompt=prompt,
+                conversation_history=history,
+                conversation_turn=True,
             )
         if (self.worker and self.worker.isRunning()) or (self.web_worker and self.web_worker.isRunning()):
             self.txt_input.clear()
@@ -615,7 +623,11 @@ class AIPanel(QFrame):
             or re.search(r"\?|^(?:what|who|where|when|why|how|which|is|are|do|does|did|can|could)\b", display_prompt.strip(), re.I)
         ):
             action = get_action("conversation")
-        if action.id == "conversation" and conversation_turn and not self._conversation_refers_to_document(user_prompt, conversation_history):
+        # Greeting action: force empty document context (defense in depth).
+        if action.id == "greeting":
+            note_data = {}
+            conversation_history = []
+        elif action.id == "conversation" and conversation_turn and not self._conversation_refers_to_document(user_prompt, conversation_history):
             # Keep unrelated private note text out of ordinary conversational questions.
             note_data = {}
         selected, before, paragraph, after, excerpt = self._make_context(note_data)
@@ -667,7 +679,7 @@ class AIPanel(QFrame):
             )
         self.chat_display.append(f"<b style='color: {tokens.success};'>AI:</b> ")
         self.response_start_pos = self.chat_display.textCursor().position()
-        self._response_buffered = bool(conversation_turn)
+        self._response_buffered = False  # Always stream live; relevance check runs post-generation
 
         self.btn_send.setEnabled(False)
         self.btn_stop.setEnabled(True)
