@@ -2,7 +2,7 @@ import html
 import re
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QPlainTextEdit, QTextEdit, QFrame, QMessageBox, QGridLayout, QMenu,
+    QPlainTextEdit, QTextEdit, QTextBrowser, QFrame, QMessageBox, QGridLayout, QMenu,
     QApplication
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QSize
@@ -14,6 +14,9 @@ from app.ui.icons import get_fa_icon
 from app.ui.style import get_tokens
 from app.core.rich_text_security import sanitize_rich_html
 from app.ai.dsp import AI_ACTIONS, get_action, resolve_action_for_prompt, build_system_prompt, build_user_message
+from app.ai.web_search import requires_web_search, WebSearchWorker
+from app.ai.conversation import ConversationState
+from urllib.parse import urlsplit
 
 
 class AIComposer(QPlainTextEdit):
@@ -114,6 +117,7 @@ class AIPanel(QFrame):
     insert_to_note_requested = pyqtSignal(str)
     replace_selection_requested = pyqtSignal(str)
     collapse_requested = pyqtSignal()
+    source_open_requested = pyqtSignal(str)
 
     def __init__(self, get_current_note_fn, parent=None):
         super().__init__(parent)
@@ -122,6 +126,12 @@ class AIPanel(QFrame):
         self.setMaximumWidth(420)
         self.get_current_note_fn = get_current_note_fn
         self.worker = None
+        self.web_worker = None
+        self._web_sources = []
+        self.conversation = ConversationState()
+        self._pending_conversation_turn = False
+        self._response_topic = None
+        self._response_used_web = False
         self.last_ai_response = ""
         self.response_start_pos = 0
         self._current_theme = config.get("theme", "dark")
@@ -156,7 +166,7 @@ class AIPanel(QFrame):
         header.addStretch()
 
         self.btn_close = QPushButton()
-        self.btn_close.setFixedSize(30, 30)
+        self.btn_close.setFixedSize(32, 32)
         self.btn_close.setToolTip("Collapse AI Panel (Ctrl+Shift+A)")
         self.btn_close.clicked.connect(self.collapse_requested.emit)
         header.addWidget(self.btn_close)
@@ -166,7 +176,7 @@ class AIPanel(QFrame):
         # Model Status Pill
         self.lbl_model_badge = QLabel("● No Model Loaded")
         self.lbl_model_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_model_badge.setFixedHeight(28)
+        self.lbl_model_badge.setFixedHeight(30)
         layout.addWidget(self.lbl_model_badge)
 
         # Quick Action / Preset Buttons
@@ -203,8 +213,10 @@ class AIPanel(QFrame):
         self.lbl_chat = QLabel("Conversation")
         layout.addWidget(self.lbl_chat)
 
-        self.chat_display = QTextEdit()
+        self.chat_display = QTextBrowser()
         self.chat_display.setReadOnly(True)
+        self.chat_display.setOpenLinks(False)
+        self.chat_display.anchorClicked.connect(lambda url: self.source_open_requested.emit(url.toString()))
         self.chat_display.setPlaceholderText("Your writing assistant inside Skynotes.\nChoose an action or ask a question below.")
         self.chat_display.setAccessibleName("Skynotes AI conversation")
         layout.addWidget(self.chat_display)
@@ -278,7 +290,7 @@ class AIPanel(QFrame):
         self.lbl_byline.setStyleSheet(f"font-size: 10px; color: {tokens.text_muted}; background: transparent;")
 
         self.chat_display.setStyleSheet(f"""
-            QTextEdit {{
+            QTextBrowser {{
                 background-color: {tokens.bg_input};
                 border: 1px solid {tokens.border_medium};
                 border-radius: 6px;
@@ -310,26 +322,26 @@ class AIPanel(QFrame):
             button.setIconSize(QSize(14, 14))
             self._apply_action_button_alignment(button)
 
-        self.btn_insert.setFixedHeight(30)
+        self.btn_insert.setFixedHeight(32)
         self.btn_insert.setIcon(get_fa_icon("arrow_down", theme, 16))
         self.btn_insert.setIconSize(QSize(16, 16))
 
-        self.btn_replace.setFixedHeight(30)
+        self.btn_replace.setFixedHeight(32)
         self.btn_replace.setIcon(get_fa_icon("pen", theme, 16))
         self.btn_replace.setIconSize(QSize(16, 16))
 
-        self.btn_copy.setFixedHeight(30)
+        self.btn_copy.setFixedHeight(32)
         self.btn_copy.setIcon(get_fa_icon("copy", theme, 16))
         self.btn_copy.setIconSize(QSize(16, 16))
 
-        self.btn_retry.setFixedHeight(30)
+        self.btn_retry.setFixedHeight(32)
         self.btn_retry.setIcon(get_fa_icon("redo", theme, 14))
 
-        self.btn_stop.setFixedHeight(30)
+        self.btn_stop.setFixedHeight(32)
         self.btn_stop.setIcon(get_fa_icon("square", theme, 16))
         self.btn_stop.setIconSize(QSize(16, 16))
 
-        self.btn_send.setFixedHeight(30)
+        self.btn_send.setFixedHeight(36)
         self.btn_send.setIcon(get_fa_icon("paper_plane", theme, 13, custom_color=tokens.action_primary_text))
         self.btn_send.setIconSize(QSize(16, 16))
 
@@ -343,17 +355,17 @@ class AIPanel(QFrame):
         tokens = get_tokens(theme)
         if not LLAMA_CPP_AVAILABLE:
             self.lbl_model_badge.setText("● llama-cpp-python is not installed")
-            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.danger_subtle}; color: {tokens.danger}; border: 1px solid {tokens.danger_border}; border-radius: 11px; padding: 3px 10px; font-size: 12px; font-weight: 500;")
+            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.danger_subtle}; color: {tokens.danger}; border: 1px solid {tokens.danger_border}; border-radius: 14px; padding: 3px 10px; font-size: 12px; font-weight: 500;")
         elif engine.is_loading:
             self.set_model_status_message("Restoring local model…", "info")
         elif engine.is_loaded():
             name = engine.get_model_name()
             self.lbl_model_badge.setText("Local model ready")
             self.lbl_model_badge.setToolTip(f"Active local model: {name}")
-            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.success_subtle}; color: {tokens.success}; border: 1px solid {tokens.success_border}; border-radius: 11px; padding: 3px 10px; font-size: 12px; font-weight: 500;")
+            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.success_subtle}; color: {tokens.success}; border: 1px solid {tokens.success_border}; border-radius: 14px; padding: 3px 10px; font-size: 12px; font-weight: 500;")
         else:
             self.lbl_model_badge.setText("● No local model loaded")
-            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.warning_subtle}; color: {tokens.warning}; border: 1px solid {tokens.warning_border}; border-radius: 11px; padding: 3px 10px; font-size: 12px; font-weight: 500;")
+            self.lbl_model_badge.setStyleSheet(f"background-color: {tokens.warning_subtle}; color: {tokens.warning}; border: 1px solid {tokens.warning_border}; border-radius: 14px; padding: 3px 10px; font-size: 12px; font-weight: 500;")
 
     def set_model_status_message(self, message: str, state: str = "warning", detail: str = ""):
         tokens = get_tokens(getattr(self, "_current_theme", config.get("theme", "dark")))
@@ -368,7 +380,7 @@ class AIPanel(QFrame):
         self.lbl_model_badge.setToolTip(detail)
         self.lbl_model_badge.setStyleSheet(
             f"background-color: {background}; color: {foreground}; border: 1px solid {border}; "
-            "border-radius: 11px; padding: 3px 10px; font-size: 12px; font-weight: 500;"
+            "border-radius: 14px; padding: 3px 10px; font-size: 12px; font-weight: 500;"
         )
 
     def execute_task_from_menu(self, task_type: str):
@@ -416,7 +428,7 @@ class AIPanel(QFrame):
     def _apply_action_button_alignment(button):
         alignment = "center" if button.property("singleFinalAction") else "left"
         button.setStyleSheet(
-            f"QPushButton {{ text-align: {alignment}; padding: 5px 8px; min-height: 27px; border-radius: 7px; }}"
+            f"QPushButton {{ text-align: {alignment}; padding: 5px 10px; min-height: 32px; border-radius: 6px; }}"
         )
 
     def _run_tone_action(self, tone: str):
@@ -442,7 +454,7 @@ class AIPanel(QFrame):
         self._run_inference(user_prompt=action.label, action_id=action_id, note_data=note_data)
 
     def _send_user_prompt(self):
-        if self.worker and self.worker.isRunning():
+        if (self.worker and self.worker.isRunning()) or (self.web_worker and self.web_worker.isRunning()):
             return
         prompt = self.txt_input.toPlainText().strip()
         if not prompt:
@@ -458,13 +470,37 @@ class AIPanel(QFrame):
                 "Select the text you want to humanize, then send your request again.",
             )
             return
-        self._run_inference(user_prompt=prompt, action_id=None, note_data=note_data)
-        if self.worker and self.worker.isRunning():
+        resolved = self.conversation.resolve(prompt)
+        if resolved.clarification:
+            tokens = get_tokens(self._current_theme)
+            self.chat_display.append(f"<b style='color: {tokens.action_primary_bg};'>You:</b> {html.escape(prompt)}<br/>")
+            self.chat_display.append(f"<b style='color: {tokens.success};'>AI:</b> {html.escape(resolved.clarification)}<br/><br/>")
+            self.txt_input.clear()
+            return
+
+        history = self.conversation.relevant_history(resolved.topic)
+        self.conversation.begin_turn(resolved)
+        self._pending_conversation_turn = True
+        self._response_topic = resolved.topic
+        use_web = requires_web_search(resolved.query) or (
+            resolved.is_followup and self.conversation.last_answer_used_web
+        )
+        if use_web:
+            self._start_web_request(
+                prompt, search_query=resolved.query,
+                conversation_history=history, conversation_turn=True,
+            )
+        else:
+            self._run_inference(
+                user_prompt=resolved.query, action_id=None, note_data=note_data,
+                display_prompt=prompt, conversation_history=history, conversation_turn=True,
+            )
+        if (self.worker and self.worker.isRunning()) or (self.web_worker and self.web_worker.isRunning()):
             self.txt_input.clear()
 
     def _update_send_enabled(self):
         if hasattr(self, "btn_send"):
-            busy = bool(self.worker and self.worker.isRunning())
+            busy = bool((self.worker and self.worker.isRunning()) or (self.web_worker and self.web_worker.isRunning()))
             self.btn_send.setEnabled(bool(self.txt_input.toPlainText().strip()) and not busy)
 
     @staticmethod
@@ -483,19 +519,106 @@ class AIPanel(QFrame):
         excerpt = text[max(0, pos - 900):min(len(text), pos + 900)].strip()
         return selected, before, paragraph, after, excerpt
 
-    def _run_inference(self, user_prompt: str, action_id=None, note_data=None):
+    def _start_web_request(self, user_prompt: str, *, search_query: str | None = None, conversation_history=None, conversation_turn=False):
+        if (self.worker and self.worker.isRunning()) or (self.web_worker and self.web_worker.isRunning()):
+            return
+        if conversation_turn:
+            self._pending_conversation_turn = True
+            self._response_topic = self.conversation.active_topic
+        search_query = search_query or user_prompt
+        self._last_request = (search_query, "web_answer", {}, user_prompt, conversation_history or [], conversation_turn)
+        tokens = get_tokens(self._current_theme)
+        self.chat_display.append(f"<b style='color: {tokens.action_primary_bg};'>You:</b> {html.escape(user_prompt)}<br/>")
+        self.btn_send.setEnabled(False)
+        self.btn_stop.setEnabled(True)
+        self.btn_insert.setEnabled(False)
+        self.btn_replace.setEnabled(False)
+        self.btn_copy.setEnabled(False)
+        self.last_ai_response = ""
+        self.btn_retry.hide()
+        self.web_worker = WebSearchWorker(search_query, self)
+        self.web_worker.status.connect(self._on_web_status)
+        self.web_worker.succeeded.connect(
+            lambda sources, query=search_query, display=user_prompt, history=conversation_history or [], is_turn=conversation_turn:
+                self._on_web_search_succeeded(query, display, sources, history, is_turn)
+        )
+        self.web_worker.failed.connect(self._on_web_search_failed)
+        self.web_worker.cancelled.connect(self._on_web_search_cancelled)
+        self.web_worker.start()
+
+    def _on_web_status(self, message: str):
+        tokens = get_tokens(self._current_theme)
+        self.chat_display.append(f"<span style='color: {tokens.info};'>{html.escape(message)}</span><br/>")
+
+    def _on_web_search_succeeded(self, query: str, display_prompt: str, sources: list, conversation_history=None, conversation_turn=False):
+        self._web_sources = sources
+        self._on_web_status("Generating answer...")
+        self._run_inference(
+            query, action_id="web_answer", note_data={}, web_sources=sources,
+            request_already_shown=True, display_prompt=display_prompt,
+            conversation_history=conversation_history, conversation_turn=conversation_turn,
+        )
+
+    def _on_web_search_failed(self):
+        tokens = get_tokens(self._current_theme)
+        message = "I couldn't access the web right now, so I didn't generate an answer. Try again when you're online."
+        self.chat_display.append(f"<span style='color: {tokens.warning};'>{html.escape(message)}</span><br/><br/>")
+        self._complete_conversation_turn(message, used_web=True)
+        self.btn_send.setEnabled(True)
+        self.btn_stop.setEnabled(False)
+        self.btn_retry.show()
+        self._update_send_enabled()
+
+    def _on_web_search_cancelled(self):
+        self.btn_send.setEnabled(True)
+        self.btn_stop.setEnabled(False)
+        self.chat_display.append("<span>Web search cancelled.</span><br/>")
+        self._complete_conversation_turn("Web search cancelled.", used_web=True)
+        self._update_send_enabled()
+
+    def _run_inference(self, user_prompt: str, action_id=None, note_data=None, web_sources=None, request_already_shown=False, display_prompt=None, conversation_history=None, conversation_turn=False):
         if self.worker and self.worker.isRunning():
             return
+        if conversation_turn:
+            self._pending_conversation_turn = True
+            self._response_topic = self.conversation.active_topic
         if not engine.is_loaded():
+            if action_id == "web_answer":
+                tokens = get_tokens(self._current_theme)
+                failure = "Sources were found, but no local model is loaded to write an answer. Load a GGUF model and try again."
+                self.chat_display.append(
+                    f"<span style='color: {tokens.warning};'>{html.escape(failure)}</span>"
+                    + self._source_cards_html(web_sources or [], tokens) + "<br/>"
+                )
+                self._complete_conversation_turn(failure, used_web=True)
+                self.btn_send.setEnabled(True)
+                self.btn_stop.setEnabled(False)
+                self.btn_retry.show()
+                self._update_send_enabled()
+                return
             QMessageBox.warning(
                 self, "Model Required",
                 "No GGUF model is loaded.\nClick '⚙️ Model' at the top to select and load a .gguf file from your disk."
             )
+            self._complete_conversation_turn("No local model is loaded.", used_web=False)
             return
 
+        if web_sources is None:
+            self._web_sources = []
+
         note_data = note_data or {}
+        display_prompt = display_prompt if display_prompt is not None else user_prompt
+        conversation_history = conversation_history or []
+        action = get_action(action_id) if action_id else resolve_action_for_prompt(display_prompt, bool(note_data.get("selected_text")))
+        if conversation_turn and action.id in {"polish_text", "draft"} and (
+            display_prompt.strip() != user_prompt.strip()
+            or re.search(r"\?|^(?:what|who|where|when|why|how|which|is|are|do|does|did|can|could)\b", display_prompt.strip(), re.I)
+        ):
+            action = get_action("conversation")
+        if action.id == "conversation" and conversation_turn and not self._conversation_refers_to_document(user_prompt, conversation_history):
+            # Keep unrelated private note text out of ordinary conversational questions.
+            note_data = {}
         selected, before, paragraph, after, excerpt = self._make_context(note_data)
-        action = get_action(action_id) if action_id else resolve_action_for_prompt(user_prompt, bool(selected))
         if action.id == "summarize" and not selected:
             excerpt = (note_data.get("plain_text") or "")[:12000]
             before = paragraph = after = ""
@@ -513,31 +636,38 @@ class AIPanel(QFrame):
         self._target_has_selection = bool(note_data.get("selected_text"))
         self._response_output = action.output
         self._response_action_id = action.id
-        self._last_request = (user_prompt, action.id, note_data)
+        self._last_request = (user_prompt, action.id, note_data, display_prompt, conversation_history, conversation_turn)
+        self._response_used_web = bool(web_sources)
+        if web_sources:
+            self._web_sources = web_sources
         system_prompt = build_system_prompt(
             action,
             has_selection=bool(selected),
             title=note_data.get("title", ""),
+            conversation_topic=self._response_topic if conversation_turn else "",
             preferences={
                 "writing_style": config.get("ai_writing_style", "match_document"),
                 "response_length": config.get("ai_response_length", "balanced"),
             },
         )
         user_message = build_user_message(
-            user_prompt, selected=selected, before=before, paragraph=paragraph,
-            after=after, document_excerpt=excerpt if not selected else ""
+            user_prompt, original_instruction=display_prompt, selected=selected, before=before, paragraph=paragraph,
+            after=after, document_excerpt=excerpt if not selected else "", web_sources=web_sources,
+            conversation_history=conversation_history,
         )
         messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}]
 
         tokens = get_tokens(self._current_theme)
 
         # Append to UI
-        self.chat_display.append(
-            f"<b style='color: {tokens.action_primary_bg};'>You:</b> "
-            f"{html.escape(user_prompt)}<br/>"
-        )
+        if not request_already_shown:
+            self.chat_display.append(
+                f"<b style='color: {tokens.action_primary_bg};'>You:</b> "
+                f"{html.escape(display_prompt)}<br/>"
+            )
         self.chat_display.append(f"<b style='color: {tokens.success};'>AI:</b> ")
         self.response_start_pos = self.chat_display.textCursor().position()
+        self._response_buffered = bool(conversation_turn)
 
         self.btn_send.setEnabled(False)
         self.btn_stop.setEnabled(True)
@@ -555,15 +685,34 @@ class AIPanel(QFrame):
         self.worker.error.connect(self._on_inference_error)
         self.worker.start()
 
+    @staticmethod
+    def _conversation_refers_to_document(prompt: str, history=None) -> bool:
+        reference = re.compile(r"\b(this|that|it|selected|highlighted|document|note|paragraph|sentence|text|here)\b", re.I)
+        if reference.search(prompt or ""):
+            return True
+        return any(item.get("role") == "user" and reference.search(item.get("content", "")) for item in (history or []))
+
     def _on_token_received(self, token: str):
-        cursor = self.chat_display.textCursor()
-        cursor.movePosition(cursor.MoveOperation.End)
-        cursor.insertText(token)
-        self.chat_display.setTextCursor(cursor)
+        if not getattr(self, "_response_buffered", False):
+            cursor = self.chat_display.textCursor()
+            cursor.movePosition(cursor.MoveOperation.End)
+            cursor.insertText(token)
+            self.chat_display.setTextCursor(cursor)
         self.last_ai_response += token
 
     def _on_inference_finished(self, full_text: str):
         tokens = get_tokens(self._current_theme)
+        rejected_as_unrelated = False
+        if self._pending_conversation_turn and not self.conversation.response_is_relevant(self.last_ai_response, self._response_topic):
+            self.last_ai_response = "I may have misunderstood the topic. Please clarify what you mean or try again."
+            rejected_as_unrelated = True
+        if self._response_action_id == "web_answer":
+            source_count = len(self._web_sources)
+            self.last_ai_response = re.sub(
+                r"\[(\d+)\]",
+                lambda match: match.group(0) if 1 <= int(match.group(1)) <= source_count else "",
+                self.last_ai_response,
+            )
         # Format response with rich HTML code boxes and markdown styles
         if self.last_ai_response.strip():
             formatted_html = format_ai_response_to_html(self.last_ai_response, self._current_theme)
@@ -571,7 +720,7 @@ class AIPanel(QFrame):
             cursor.setPosition(self.response_start_pos, QTextCursor.MoveMode.KeepAnchor)
             cursor.removeSelectedText()
             cursor.insertHtml(sanitize_rich_html(
-                formatted_html + f"<br/><hr style='border: 1px solid {tokens.border_medium};'/><br/>"
+                formatted_html + ("" if rejected_as_unrelated else self._source_cards_html(self._web_sources, tokens)) + f"<br/><hr style='border: 1px solid {tokens.border_medium};'/><br/>"
             ))
             self.chat_display.setTextCursor(cursor)
         else:
@@ -585,7 +734,9 @@ class AIPanel(QFrame):
         self.btn_replace.setEnabled(has_resp and self._response_output == "editable_text" and self._target_has_selection)
         self.btn_replace.setText("Replace Selection")
         self.btn_copy.setEnabled(has_resp)
-        self.btn_retry.hide()
+        self.btn_retry.setVisible(rejected_as_unrelated)
+        self._complete_conversation_turn(self.last_ai_response, used_web=self._response_used_web)
+        self._response_buffered = False
         self._update_send_enabled()
         QTimer.singleShot(60, self._update_send_enabled)
 
@@ -595,6 +746,7 @@ class AIPanel(QFrame):
             f"<br/><span style='color: {tokens.danger}; font-weight: 500;'>"
             f"Couldn't complete the request. Please try again.</span><br/>"
         )
+        self._complete_conversation_turn("The request failed before a response was generated.", used_web=self._response_used_web)
         self.btn_send.setEnabled(True)
         self.btn_stop.setEnabled(False)
         self.btn_retry.show()
@@ -604,14 +756,46 @@ class AIPanel(QFrame):
     def _stop_generation(self):
         if self.worker:
             self.worker.stop()
+        if self.web_worker and self.web_worker.isRunning():
+            self.web_worker.stop()
+            self.btn_stop.setEnabled(False)
+            self.btn_send.setEnabled(False)
+            return
         self.btn_stop.setEnabled(False)
         self.btn_send.setEnabled(True)
+
+    def _complete_conversation_turn(self, answer: str, *, used_web: bool):
+        if self._pending_conversation_turn:
+            self.conversation.complete_turn(answer, used_web=used_web)
+            self._pending_conversation_turn = False
 
     def _retry_last_request(self):
         request = getattr(self, "_last_request", None)
         if request:
             self.btn_retry.hide()
-            self._run_inference(request[0], action_id=request[1], note_data=request[2])
+            if request[1] == "web_answer":
+                display_prompt = request[3] if len(request) > 3 else request[0]
+                history = request[4] if len(request) > 4 else []
+                is_turn = request[5] if len(request) > 5 else False
+                self._start_web_request(display_prompt, search_query=request[0], conversation_history=history, conversation_turn=is_turn)
+            else:
+                self._run_inference(request[0], action_id=request[1], note_data=request[2], display_prompt=request[3] if len(request) > 3 else request[0], conversation_history=request[4] if len(request) > 4 else [], conversation_turn=request[5] if len(request) > 5 else False)
+
+    @staticmethod
+    def _source_cards_html(sources, tokens):
+        if not sources:
+            return ""
+        cards = [f"<br/><b style='color:{tokens.text_secondary};'>Sources</b><br/>"]
+        for index, source in enumerate(sources[:3], 1):
+            url = source.get("url", "")
+            title = html.escape(source.get("title", "Source"))
+            host = html.escape(urlsplit(url).hostname or url)
+            cards.append(
+                f"<div style='margin:5px 0;padding:7px 9px;border:1px solid {tokens.border_medium};border-radius:7px;'>"
+                f"<a href='{html.escape(url, quote=True)}' style='color:{tokens.accent};text-decoration:none;'><b>[{index}] {title}</b><br/>"
+                f"<span style='color:{tokens.text_muted};font-size:10px;'>{host}</span></a></div>"
+            )
+        return "".join(cards)
 
     def _insert_response_into_note(self):
         if self.last_ai_response.strip():

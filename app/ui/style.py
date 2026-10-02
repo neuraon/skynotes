@@ -149,18 +149,25 @@ class UI:
     FONT_FAMILY = "'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif"
     FONT_CODE = "'Cascadia Code', Consolas, 'Courier New', monospace"
 
-    # Sizing & Alignment
-    BUTTON_HEIGHT = 30
-    SQUARE_BTN_SIZE = 30
-    INPUT_HEIGHT = 30
+    # Sizing & Alignment (tiered control heights)
+    BUTTON_HEIGHT_COMPACT = 32   # compact controls: toolbar non-square buttons, inputs, comboboxes
+    BUTTON_HEIGHT_STANDARD = 36  # standard height: dialog buttons, primary actions
+    BUTTON_HEIGHT_LARGE = 40     # large primary CTA
+    BUTTON_HEIGHT = 32           # backward-compat alias → compact
+    SQUARE_BTN_SIZE = 30         # formatting square buttons — intentionally kept at 30px
+    INPUT_HEIGHT = 32
     RADIUS_SM = 4
     RADIUS_MD = 6
     RADIUS_LG = 8
 
+    # Layout
+    GRID_GAP = 12
+    DIALOG_PADDING = 20
+
     # Standard Icon Sizes
     ICON_XS = 12
-    ICON_SM = 13
-    ICON_MD = 15
+    ICON_SM = 14
+    ICON_MD = 16
     ICON_LG = 18
 
 
@@ -491,9 +498,9 @@ QScrollArea > QWidget > QWidget {{
 QToolBar#ribbonBar {{
     background-color: {t.bg_surface};
     border-bottom: 1px solid {t.border_medium};
-    padding: 6px 10px;
+    padding: 5px 10px;
     spacing: 6px;
-    min-height: 42px;
+    min-height: 44px;
 }}
 
 /* Tool Buttons: Unified baseline, perfect square capability */
@@ -502,10 +509,11 @@ QToolBar QToolButton {{
     color: {t.text_primary};
     border: 1px solid transparent;
     border-radius: {UI.RADIUS_MD}px;
-    padding: 0px 6px;
+    padding: 0px 8px;
     height: {UI.BUTTON_HEIGHT}px;
     min-height: {UI.BUTTON_HEIGHT}px;
     max-height: {UI.BUTTON_HEIGHT}px;
+    font-size: 13px;
     font-weight: 500;
 }}
 
@@ -572,9 +580,9 @@ QToolButton#qt_toolbar_ext_button,
     width: 24px;
     min-width: 24px;
     max-width: 24px;
-    height: 30px;
-    min-height: 30px;
-    max-height: 30px;
+    height: {UI.BUTTON_HEIGHT}px;
+    min-height: {UI.BUTTON_HEIGHT}px;
+    max-height: {UI.BUTTON_HEIGHT}px;
     margin: 0px 1px;
     padding: 0px;
     color: {t.text_secondary};
@@ -742,6 +750,7 @@ QPushButton {{
     border-radius: {UI.RADIUS_MD}px;
     padding: 5px 12px;
     min-height: {UI.BUTTON_HEIGHT}px;
+    font-size: 13px;
     font-weight: 500;
 }}
 
@@ -772,9 +781,11 @@ QPushButton.primary {{
     background-color: {t.action_primary_bg};
     color: {t.action_primary_text};
     border: 1px solid {t.action_primary_border};
+    font-size: 13px;
     font-weight: 600;
     border-radius: {UI.RADIUS_MD}px;
-    padding: 5px 14px;
+    padding: 6px 16px;
+    min-height: {UI.BUTTON_HEIGHT_STANDARD}px;
 }}
 
 QPushButton#primaryButton:hover,
@@ -868,9 +879,10 @@ QPushButton#aiActionButton {{
     color: {t.text_primary};
     border: 1px solid {t.border_medium};
     border-radius: {UI.RADIUS_MD}px;
-    padding: 6px 10px;
+    padding: 5px 10px;
     text-align: left;
-    font-size: 12px;
+    font-size: 13px;
+    min-height: {UI.BUTTON_HEIGHT}px;
 }}
 
 QPushButton#aiActionButton:hover {{
@@ -893,7 +905,7 @@ QPushButton#aiActionButton:disabled {{
 QCheckBox {{
     color: {t.text_primary};
     spacing: 6px;
-    font-size: 12px;
+    font-size: 13px;
 }}
 
 QCheckBox::indicator {{
@@ -925,8 +937,8 @@ QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
     color: {t.text_primary};
     border: 1px solid {t.border_input};
     border-radius: {UI.RADIUS_MD}px;
-    padding: 4px 8px;
-    font-size: 12px;
+    padding: 4px 10px;
+    font-size: 13px;
     height: {UI.INPUT_HEIGHT}px;
     selection-background-color: {t.selection_bg};
     selection-color: {t.selection_text};
@@ -954,8 +966,8 @@ QComboBox, QFontComboBox {{
     color: {t.text_primary};
     border: 1px solid {t.border_input};
     border-radius: {UI.RADIUS_MD}px;
-    padding: 4px 22px 4px 8px;
-    font-size: 12px;
+    padding: 4px 22px 4px 10px;
+    font-size: 13px;
     height: {UI.INPUT_HEIGHT}px;
     min-height: {UI.INPUT_HEIGHT}px;
     max-height: {UI.INPUT_HEIGHT}px;
@@ -1135,15 +1147,15 @@ QMenu {{
     background-color: {t.bg_surface_elevated};
     color: {t.text_primary};
     border: 1px solid {t.border_medium};
-    border-radius: 10px;
-    padding: 6px;
+    border-radius: {UI.RADIUS_LG}px;
+    padding: 5px;
 }}
 
 QMenu::item {{
-    padding: 7px 14px;
+    padding: 6px 12px;
     margin: 1px 2px;
     border-radius: {UI.RADIUS_SM}px;
-    min-height: 22px;
+    min-height: 28px;
     font-size: 13px;
     text-align: left;
 }}
