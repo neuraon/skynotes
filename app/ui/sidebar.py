@@ -1112,7 +1112,9 @@ class NotesSidebar(QFrame):
 
         self.action_new_folder = self.menu_new.addAction("New Folder")
         self.action_new_folder.triggered.connect(self._create_new_folder)
-        self.btn_new.setMenu(self.menu_new)
+        # Open the menu via a custom handler instead of setMenu(), so we
+        # control anchoring (top-right of the button, with boundary clamping).
+        self.btn_new.clicked.connect(self._show_new_menu)
         toolbar.addWidget(self.btn_new)
         main_layout.addLayout(toolbar)
 
@@ -1178,13 +1180,6 @@ class NotesSidebar(QFrame):
             }}
             QPushButton#primaryButton:pressed {{
                 background-color: {tokens.action_primary_pressed};
-            }}
-            QPushButton#primaryButton::menu-indicator {{
-                image: none;
-                width: 0px;
-                height: 0px;
-                margin: 0px;
-                padding: 0px;
             }}
         """)
         self.action_new_note.setIcon(get_fa_icon("file", theme, 13, custom_color=tokens.note_icon))
@@ -1690,6 +1685,46 @@ class NotesSidebar(QFrame):
 
     def _on_search_changed(self, text: str):
         self.refresh_items()
+
+    def _show_new_menu(self):
+        """Open the New menu anchored to the top-right of btn_new, clamped to the app window."""
+        btn = self.btn_new
+        menu = self.menu_new
+
+        # Compute the menu's preferred size so we know its dimensions.
+        menu.adjustSize()
+        mw, mh = menu.sizeHint().width(), menu.sizeHint().height()
+
+        # Button geometry in global screen coordinates.
+        btn_global = btn.mapToGlobal(btn.rect().topLeft())
+        btn_w = btn.width()
+        btn_h = btn.height()
+        gap = 4  # px gap between button and menu
+
+        # Primary position: right side of the button, aligned with top edge.
+        x = btn_global.x() + btn_w + gap
+        y = btn_global.y()
+
+        # Clamp to the application window boundaries.
+        win = self.window()
+        if win:
+            win_geo = win.geometry()
+            win_right = win.mapToGlobal(win_geo.topLeft()).x() + win_geo.width()
+            win_bottom = win.mapToGlobal(win_geo.topLeft()).y() + win_geo.height()
+            win_left = win.mapToGlobal(win_geo.topLeft()).x()
+            win_top = win.mapToGlobal(win_geo.topLeft()).y()
+
+            # If the menu overflows right, try left side of the button.
+            if x + mw > win_right:
+                x = btn_global.x() - mw - gap
+                if x < win_left:
+                    x = win_left + gap
+
+            # If the menu overflows bottom, push it up.
+            if y + mh > win_bottom:
+                y = max(win_top + gap, win_bottom - mh - gap)
+
+        menu.exec(QPoint(x, y))
 
     def _create_new_note(self):
         # Save previous note if window has unsaved changes before creating new one
