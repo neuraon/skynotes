@@ -14,10 +14,11 @@ from pathlib import Path
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFileDialog, QProgressBar, QMessageBox, QFrame,
-    QApplication, QWidget, QStackedWidget, QScrollArea, QToolTip
+    QApplication, QWidget, QStackedWidget, QScrollArea, QToolTip,
+    QGraphicsDropShadowEffect
 )
 from PyQt6.QtCore import Qt, QSize, pyqtSignal, QThread, QTimer
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QIcon, QColor
 from app.config import config, CONFIG_DIR
 from app.ai.gguf_engine import engine, LLAMA_CPP_AVAILABLE
 from app.ai.worker import ModelLoadWorker
@@ -370,8 +371,8 @@ class ModelDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Model Settings")
-        self.setMinimumSize(480, 430)
-        self.resize(540, 520)
+        self.setMinimumSize(480, 360)
+        self.resize(520, 435)
         self.load_worker = None
         self.pip_worker = None
         self.download_worker = None
@@ -384,60 +385,379 @@ class ModelDialog(QDialog):
         self._init_ui()
 
     def _init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 14)
-        layout.setSpacing(9)
-
         theme = config.get("theme", "dark")
         tokens = get_tokens(theme)
 
+        # Dialog base styling
+        self.setStyleSheet(f"""
+            QDialog {{
+                background-color: {tokens.bg_surface};
+                color: {tokens.text_primary};
+            }}
+        """)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 14, 18, 12)
+        layout.setSpacing(10)
+
+        # 1. Header (Title + Subtitle with compact 4px spacing)
+        header_layout = QVBoxLayout()
+        header_layout.setSpacing(4)
+
         lbl_title = QLabel("Model Settings")
-        lbl_title.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {tokens.accent};")
-        layout.addWidget(lbl_title)
+        lbl_title.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {tokens.text_primary}; background: transparent; border: none;")
+        header_layout.addWidget(lbl_title)
 
         lbl_desc = QLabel("Choose a recommended model or use a GGUF file from your computer.")
         lbl_desc.setWordWrap(True)
-        lbl_desc.setStyleSheet(f"color: {tokens.text_muted}; font-size: 12px;")
-        layout.addWidget(lbl_desc)
+        lbl_desc.setStyleSheet(f"color: {tokens.text_muted}; font-size: 12px; background: transparent; border: none;")
+        header_layout.addWidget(lbl_desc)
 
-        # Keep the existing runtime dependency recovery action available in Advanced.
+        layout.addLayout(header_layout)
+
+        # 2. Segmented Control directly below subtitle (8px gap)
+        self.segmented_frame = QFrame()
+        self.segmented_frame.setObjectName("modeSegmentedFrame")
+        self.segmented_frame.setFixedHeight(30)
+        self.segmented_frame.setStyleSheet(f"""
+            QFrame#modeSegmentedFrame {{
+                background-color: {tokens.bg_input};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 6px;
+            }}
+        """)
+        seg_layout = QHBoxLayout(self.segmented_frame)
+        seg_layout.setContentsMargins(2, 2, 2, 2)
+        seg_layout.setSpacing(2)
+
+        self.btn_recommended_mode = QPushButton("Recommended")
+        self.btn_advanced_mode = QPushButton("Advanced")
+        for btn in (self.btn_recommended_mode, self.btn_advanced_mode):
+            btn.setCheckable(True)
+            btn.setFixedHeight(24)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.btn_recommended_mode.clicked.connect(lambda: self._set_mode(0))
+        self.btn_advanced_mode.clicked.connect(lambda: self._set_mode(1))
+        seg_layout.addWidget(self.btn_recommended_mode)
+        seg_layout.addWidget(self.btn_advanced_mode)
+        layout.addWidget(self.segmented_frame)
+
+        # 3. Stacked widget inside scroll area
+        self.mode_stack = QStackedWidget()
+
+        # ==========================================
+        # RECOMMENDED TAB PAGE
+        # ==========================================
+        recommended_page = QWidget()
+        rec_page_layout = QVBoxLayout(recommended_page)
+        rec_page_layout.setContentsMargins(2, 2, 2, 2)
+        rec_page_layout.setSpacing(0)
+
+        # Compact parent section card with subtle border + soft shadow
+        self.rec_parent_card = QFrame()
+        self.rec_parent_card.setObjectName("recommendedParentCard")
+        self.rec_parent_card.setStyleSheet(f"""
+            QFrame#recommendedParentCard {{
+                background-color: {tokens.bg_surface_elevated};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 8px;
+            }}
+        """)
+        rec_shadow = QGraphicsDropShadowEffect(self.rec_parent_card)
+        rec_shadow.setBlurRadius(16)
+        rec_shadow.setXOffset(0)
+        rec_shadow.setYOffset(4)
+        rec_shadow.setColor(QColor(0, 0, 0, 64))  # 0 4px 16px rgba(0,0,0,0.25)
+        self.rec_parent_card.setGraphicsEffect(rec_shadow)
+
+        parent_card_layout = QVBoxLayout(self.rec_parent_card)
+        parent_card_layout.setContentsMargins(12, 8, 12, 8)
+        parent_card_layout.setSpacing(6)
+
+        # Section Header
+        sec_header = QVBoxLayout()
+        sec_header.setSpacing(1)
+        lbl_sec_title = QLabel("Recommended Models")
+        lbl_sec_title.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {tokens.text_primary}; background: transparent; border: none;")
+        sec_header.addWidget(lbl_sec_title)
+
+        lbl_sec_desc = QLabel("A few local models chosen for a balance of quality, speed, and resource use.")
+        lbl_sec_desc.setStyleSheet(f"font-size: 11px; color: {tokens.text_muted}; background: transparent; border: none;")
+        sec_header.addWidget(lbl_sec_desc)
+        parent_card_layout.addLayout(sec_header)
+
+        # Model cards stacked closely inside the parent section
+        for index, model in enumerate(RECOMMENDED_MODELS):
+            card = QFrame()
+            card.setObjectName("modelCard")
+            card.setStyleSheet(f"""
+                QFrame#modelCard {{
+                    background-color: {tokens.bg_input};
+                    border: 1px solid {tokens.border_medium};
+                    border-radius: 7px;
+                }}
+                QFrame#modelCard:hover {{
+                    border-color: {tokens.border_focus};
+                    background-color: {tokens.bg_surface_hover};
+                }}
+            """)
+            card.setFixedHeight(68)
+
+            # Lighter subtle shadow for cards
+            card_shadow = QGraphicsDropShadowEffect(card)
+            card_shadow.setBlurRadius(8)
+            card_shadow.setXOffset(0)
+            card_shadow.setYOffset(2)
+            card_shadow.setColor(QColor(0, 0, 0, 30))
+            card.setGraphicsEffect(card_shadow)
+
+            card_layout = QHBoxLayout(card)
+            card_layout.setContentsMargins(12, 6, 12, 6)
+            card_layout.setSpacing(10)
+
+            # Left side: model name, badge, description, progress
+            info_layout = QVBoxLayout()
+            info_layout.setSpacing(2)
+            info_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+
+            title_row = QHBoxLayout()
+            title_row.setSpacing(6)
+            lbl_name = QLabel(model["name"])
+            lbl_name.setStyleSheet(f"font-weight: 600; font-size: 13px; color: {tokens.text_primary}; border: none; background: transparent;")
+            title_row.addWidget(lbl_name)
+
+            if index == 0:
+                badge = QLabel("Recommended")
+                badge.setStyleSheet(f"""
+                    background-color: {tokens.bg_surface_selected};
+                    color: {tokens.action_primary_border};
+                    border: 1px solid {tokens.action_primary_border};
+                    border-radius: 4px;
+                    padding: 1px 6px;
+                    font-size: 10px;
+                    font-weight: 600;
+                """)
+                title_row.addWidget(badge)
+
+            title_row.addStretch()
+            info_layout.addLayout(title_row)
+
+            lbl_meta = QLabel(f"{model['description']}  ·  {model['size']}")
+            lbl_meta.setStyleSheet(f"color: {tokens.text_muted}; font-size: 11px; border: none; background: transparent;")
+            info_layout.addWidget(lbl_meta)
+
+            # Progress bar
+            progress = QProgressBar()
+            progress.setFixedHeight(4)
+            progress.setTextVisible(False)
+            progress.setStyleSheet(f"""
+                QProgressBar {{
+                    background-color: {tokens.bg_surface};
+                    border: none;
+                    border-radius: 2px;
+                }}
+                QProgressBar::chunk {{
+                    background-color: {tokens.action_primary_bg};
+                    border-radius: 2px;
+                }}
+            """)
+            progress.hide()
+            info_layout.addWidget(progress)
+
+            # Status label
+            status = QLabel("")
+            status.setWordWrap(True)
+            status.setStyleSheet(f"color: {tokens.text_muted}; font-size: 10px; border: none; background: transparent;")
+            status.hide()
+            info_layout.addWidget(status)
+
+            card_layout.addLayout(info_layout, 1)
+
+            # Right side: Download button
+            btn_layout = QVBoxLayout()
+            btn_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+
+            download = QPushButton("Download")
+            download.setObjectName("primaryButton")
+            download.setIcon(get_fa_icon("arrow_down", theme, 12, custom_color=tokens.action_primary_text))
+            download.setIconSize(QSize(12, 12))
+            download.setFixedHeight(28)
+            download.setFixedWidth(92)
+            download.setCursor(Qt.CursorShape.PointingHandCursor)
+            download.setStyleSheet(f"""
+                QPushButton#primaryButton {{
+                    background-color: {tokens.action_primary_bg};
+                    color: {tokens.action_primary_text};
+                    border: 1px solid {tokens.action_primary_border};
+                    border-radius: 6px;
+                    font-size: 11px;
+                    font-weight: 600;
+                    padding: 0 8px;
+                }}
+                QPushButton#primaryButton:hover {{
+                    background-color: {tokens.action_primary_hover};
+                }}
+                QPushButton#primaryButton:pressed {{
+                    background-color: {tokens.action_primary_pressed};
+                }}
+                QPushButton#primaryButton:disabled {{
+                    background-color: {tokens.bg_disabled};
+                    color: {tokens.text_disabled};
+                    border-color: {tokens.border_disabled};
+                }}
+            """)
+            download.clicked.connect(lambda checked=False, model_id=model["id"]: self._on_recommended_download(model_id))
+            btn_layout.addWidget(download)
+            card_layout.addLayout(btn_layout)
+
+            parent_card_layout.addWidget(card)
+            self.recommended_cards[model["id"]] = {
+                "model": model, "button": download, "progress": progress, "status": status,
+            }
+
+        rec_page_layout.addWidget(self.rec_parent_card)
+        self.mode_stack.addWidget(recommended_page)
+
+        # ==========================================
+        # ADVANCED TAB PAGE
+        # ==========================================
+        advanced_page = QWidget()
+        adv_page_layout = QVBoxLayout(advanced_page)
+        adv_page_layout.setContentsMargins(2, 2, 2, 2)
+        adv_page_layout.setSpacing(8)
+
+        # Advanced Parent Card
+        self.adv_parent_card = QFrame()
+        self.adv_parent_card.setObjectName("advancedParentCard")
+        self.adv_parent_card.setStyleSheet(f"""
+            QFrame#advancedParentCard {{
+                background-color: {tokens.bg_surface_elevated};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 8px;
+            }}
+        """)
+        adv_shadow = QGraphicsDropShadowEffect(self.adv_parent_card)
+        adv_shadow.setBlurRadius(16)
+        adv_shadow.setXOffset(0)
+        adv_shadow.setYOffset(4)
+        adv_shadow.setColor(QColor(0, 0, 0, 64))  # 0 4px 16px rgba(0,0,0,0.25)
+        self.adv_parent_card.setGraphicsEffect(adv_shadow)
+
+        adv_card_layout = QVBoxLayout(self.adv_parent_card)
+        adv_card_layout.setContentsMargins(14, 12, 14, 12)
+        adv_card_layout.setSpacing(10)
+
+        adv_header = QVBoxLayout()
+        adv_header.setSpacing(2)
+        lbl_adv_title = QLabel("Use your own model")
+        lbl_adv_title.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {tokens.text_primary}; background: transparent; border: none;")
+        adv_header.addWidget(lbl_adv_title)
+
+        lbl_adv_desc = QLabel("Load a compatible .gguf model file from your computer.")
+        lbl_adv_desc.setStyleSheet(f"font-size: 11px; color: {tokens.text_muted}; background: transparent; border: none;")
+        adv_header.addWidget(lbl_adv_desc)
+        adv_card_layout.addLayout(adv_header)
+
+        # Choose GGUF File primary blue button
+        self.btn_load = QPushButton("Choose GGUF File")
+        self.btn_load.setObjectName("primaryButton")
+        self.btn_load.setIcon(get_fa_icon("folder_open", theme, 13, custom_color=tokens.action_primary_text))
+        self.btn_load.setIconSize(QSize(13, 13))
+        self.btn_load.setFixedHeight(32)
+        self.btn_load.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_load.setStyleSheet(f"""
+            QPushButton#primaryButton {{
+                background-color: {tokens.action_primary_bg};
+                color: {tokens.action_primary_text};
+                border: 1px solid {tokens.action_primary_border};
+                border-radius: 6px;
+                font-size: 12px;
+                font-weight: 600;
+                padding: 0 16px;
+            }}
+            QPushButton#primaryButton:hover {{
+                background-color: {tokens.action_primary_hover};
+            }}
+            QPushButton#primaryButton:pressed {{
+                background-color: {tokens.action_primary_pressed};
+            }}
+            QPushButton#primaryButton:disabled {{
+                background-color: {tokens.bg_disabled};
+                color: {tokens.text_disabled};
+                border-color: {tokens.border_disabled};
+            }}
+        """)
+        self.btn_load.clicked.connect(self._browse_model_file)
+        adv_card_layout.addWidget(self.btn_load)
+
+        # Selected GGUF filename/path underneath when a file is selected
+        self.selected_file_card = QFrame()
+        self.selected_file_card.setObjectName("selectedFileCard")
+        self.selected_file_card.setStyleSheet(f"""
+            QFrame#selectedFileCard {{
+                background-color: {tokens.bg_input};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 6px;
+            }}
+        """)
+        sel_layout = QHBoxLayout(self.selected_file_card)
+        sel_layout.setContentsMargins(10, 8, 10, 8)
+        sel_layout.setSpacing(10)
+
+        lbl_file_icon = QLabel()
+        lbl_file_icon.setPixmap(get_fa_icon("file", theme, 14, custom_color=tokens.accent).pixmap(14, 14))
+        lbl_file_icon.setStyleSheet("border: none; background: transparent;")
+        sel_layout.addWidget(lbl_file_icon)
+
+        file_info = QVBoxLayout()
+        file_info.setSpacing(2)
+        self.lbl_selected_filename = QLabel("")
+        self.lbl_selected_filename.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_primary}; border: none; background: transparent;")
+        file_info.addWidget(self.lbl_selected_filename)
+
+        self.lbl_selected_filepath = QLabel("")
+        self.lbl_selected_filepath.setStyleSheet(f"font-size: 10px; color: {tokens.text_muted}; border: none; background: transparent;")
+        self.lbl_selected_filepath.setWordWrap(True)
+        file_info.addWidget(self.lbl_selected_filepath)
+
+        sel_layout.addLayout(file_info, 1)
+        adv_card_layout.addWidget(self.selected_file_card)
+
+        adv_page_layout.addWidget(self.adv_parent_card)
+
+        # Runtime dependency recovery card in Advanced tab
         self.warn_card = QFrame()
         self.warn_card.setObjectName("warnCard")
         self.warn_card.setStyleSheet(f"""
             QFrame#warnCard {{
                 background-color: {tokens.danger_subtle};
-                border: 1.5px solid {tokens.danger};
+                border: 1px solid {tokens.danger_border};
                 border-radius: 8px;
-                padding: 12px;
+                padding: 10px;
             }}
             QLabel {{
                 background: transparent;
             }}
         """)
         warn_layout = QVBoxLayout(self.warn_card)
-        warn_layout.setSpacing(8)
+        warn_layout.setSpacing(6)
 
         warn_title = QLabel("<b>llama-cpp-python is not installed yet</b>")
-        warn_title.setStyleSheet(f"color: {tokens.danger}; font-size: 13px; font-weight: bold;")
+        warn_title.setStyleSheet(f"color: {tokens.danger}; font-size: 12px; font-weight: bold;")
         warn_layout.addWidget(warn_title)
 
-        warn_desc = QLabel(
-            "On Windows, installing the official pre-compiled binary wheel avoids "
-            "needing Visual Studio C++ compilers or CMake:"
-        )
+        warn_desc = QLabel("Installing the pre-compiled binary wheel avoids needing C++ compilers:")
         warn_desc.setWordWrap(True)
         warn_desc.setStyleSheet(f"color: {tokens.text_primary}; font-size: 11px;")
         warn_layout.addWidget(warn_desc)
 
-        # Code snippet display
-        self.code_box = QLabel(
-            "<code>pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu</code>"
-        )
+        self.code_box = QLabel("<code>pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu</code>")
         self.code_box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.code_box.setStyleSheet(f"""
             background-color: {tokens.bg_input};
             color: {tokens.text_primary};
-            padding: 6px 10px;
+            padding: 4px 8px;
             border-radius: 4px;
             border: 1px solid {tokens.border_medium};
             font-family: Consolas, monospace;
@@ -445,199 +765,211 @@ class ModelDialog(QDialog):
         """)
         warn_layout.addWidget(self.code_box)
 
-        # Quick Action Buttons
         btn_warn_row = QHBoxLayout()
         btn_warn_row.setSpacing(6)
 
         self.btn_install_pip = QPushButton("Install CPU package")
         self.btn_install_pip.setObjectName("primaryButton")
-        self.btn_install_pip.setIcon(get_fa_icon("gear", theme, 15, custom_color=tokens.action_primary_text))
-        self.btn_install_pip.setIconSize(QSize(15, 15))
-        self.btn_install_pip.setToolTip("Automatically run pip in the background to install the pre-compiled CPU wheel")
+        self.btn_install_pip.setIcon(get_fa_icon("gear", theme, 13, custom_color=tokens.action_primary_text))
+        self.btn_install_pip.setIconSize(QSize(13, 13))
+        self.btn_install_pip.setFixedHeight(28)
+        self.btn_install_pip.setStyleSheet(f"""
+            QPushButton#primaryButton {{
+                background-color: {tokens.action_primary_bg};
+                color: {tokens.action_primary_text};
+                border: 1px solid {tokens.action_primary_border};
+                border-radius: 6px;
+                font-size: 11px;
+                font-weight: 600;
+                padding: 0 10px;
+            }}
+            QPushButton#primaryButton:hover {{
+                background-color: {tokens.action_primary_hover};
+            }}
+        """)
         self.btn_install_pip.clicked.connect(self._run_pip_install)
         btn_warn_row.addWidget(self.btn_install_pip)
 
-        self.btn_copy_cpu = QPushButton("Copy CPU command")
-        self.btn_copy_cpu.setIcon(get_fa_icon("clipboard", theme, 14))
-        self.btn_copy_cpu.setIconSize(QSize(14, 14))
-        self.btn_copy_cpu.setStyleSheet("font-size: 12px; padding: 5px 10px;")
+        self.btn_copy_cpu = QPushButton("Copy CPU cmd")
+        self.btn_copy_cpu.setIcon(get_fa_icon("clipboard", theme, 12))
+        self.btn_copy_cpu.setIconSize(QSize(12, 12))
+        self.btn_copy_cpu.setFixedHeight(28)
+        self.btn_copy_cpu.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {tokens.action_secondary_bg};
+                color: {tokens.action_secondary_text};
+                border: 1px solid {tokens.action_secondary_border};
+                border-radius: 6px;
+                font-size: 11px;
+                padding: 0 10px;
+            }}
+            QPushButton:hover {{
+                background-color: {tokens.action_secondary_hover};
+                color: {tokens.text_primary};
+            }}
+        """)
         self.btn_copy_cpu.clicked.connect(self._copy_cpu_cmd)
         btn_warn_row.addWidget(self.btn_copy_cpu)
 
-        self.btn_copy_gpu = QPushButton("Copy CUDA command")
-        self.btn_copy_gpu.setIcon(get_fa_icon("clipboard", theme, 14))
-        self.btn_copy_gpu.setIconSize(QSize(14, 14))
-        self.btn_copy_gpu.setStyleSheet("font-size: 12px; padding: 5px 10px;")
-        self.btn_copy_gpu.setToolTip("For NVIDIA RTX / GTX GPUs with CUDA 12.1+")
+        self.btn_copy_gpu = QPushButton("Copy CUDA cmd")
+        self.btn_copy_gpu.setIcon(get_fa_icon("clipboard", theme, 12))
+        self.btn_copy_gpu.setIconSize(QSize(12, 12))
+        self.btn_copy_gpu.setFixedHeight(28)
+        self.btn_copy_gpu.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {tokens.action_secondary_bg};
+                color: {tokens.action_secondary_text};
+                border: 1px solid {tokens.action_secondary_border};
+                border-radius: 6px;
+                font-size: 11px;
+                padding: 0 10px;
+            }}
+            QPushButton:hover {{
+                background-color: {tokens.action_secondary_hover};
+                color: {tokens.text_primary};
+            }}
+        """)
         self.btn_copy_gpu.clicked.connect(self._copy_gpu_cmd)
         btn_warn_row.addWidget(self.btn_copy_gpu)
 
         warn_layout.addLayout(btn_warn_row)
 
-        self.mode_buttons = QHBoxLayout()
-        self.mode_buttons.setSpacing(6)
-        self.btn_recommended_mode = QPushButton("Recommended")
-        self.btn_advanced_mode = QPushButton("Advanced")
-        for button in (self.btn_recommended_mode, self.btn_advanced_mode):
-            button.setCheckable(True)
-            button.setFixedHeight(28)
-        self.mode_group = QWidget()
-        mode_layout = QHBoxLayout(self.mode_group)
-        mode_layout.setContentsMargins(0, 0, 0, 0)
-        mode_layout.setSpacing(6)
-        mode_layout.addWidget(self.btn_recommended_mode)
-        mode_layout.addWidget(self.btn_advanced_mode)
-        layout.addWidget(self.mode_group)
-
-        self.mode_stack = QStackedWidget()
-        recommended_page = QWidget()
-        recommended_layout = QVBoxLayout(recommended_page)
-        recommended_layout.setContentsMargins(0, 2, 0, 0)
-        helper = QLabel("A few local models chosen for a balance of quality, speed, and resource use.")
-        helper.setWordWrap(True)
-        helper.setStyleSheet(f"color: {tokens.text_muted}; font-size: 10px;")
-        recommended_layout.addWidget(helper)
-
-        for index, model in enumerate(RECOMMENDED_MODELS):
-            card = QFrame()
-            card.setObjectName("recommendedModelCard")
-            card.setStyleSheet(
-                f"QFrame#recommendedModelCard {{ background: {tokens.bg_input}; "
-                f"border: 1px solid {tokens.border_medium}; border-radius: 9px; }}"
-                f"QFrame#recommendedModelCard:hover {{ border-color: {tokens.border_focus}; "
-                f"background: {tokens.bg_surface_elevated}; }}"
-            )
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(10, 6, 10, 6)
-            card_layout.setSpacing(3)
-            heading_row = QHBoxLayout()
-            heading = QLabel(f"{index + 1}.  {model['name']}")
-            heading.setStyleSheet("font-weight: 600; font-size: 12px; border: none; background: transparent;")
-            heading_row.addWidget(heading)
-            if index == 0:
-                badge = QLabel("Recommended")
-                badge.setStyleSheet(f"color: {tokens.accent}; font-size: 10px; font-weight: 600; border: none; background: transparent;")
-                heading_row.addWidget(badge)
-            heading_row.addStretch()
-            download = QPushButton("Download")
-            download.setObjectName("primaryButton")
-            download.setIcon(get_fa_icon("arrow_down", theme, 13, custom_color=tokens.action_primary_text))
-            download.setIconSize(QSize(13, 13))
-            download.setMinimumWidth(94)
-            download.setStyleSheet(
-                f"QPushButton#primaryButton {{ min-height: 18px; max-height: 18px; "
-                f"padding: 1px 8px; font-size: 10px; border-radius: 7px; "
-                f"background: {tokens.action_primary_bg}; color: {tokens.action_primary_text}; "
-                f"border: 1px solid {tokens.action_primary_border}; font-weight: 600; }}"
-                f"QPushButton#primaryButton:hover {{ background: {tokens.action_primary_hover}; }}"
-                f"QPushButton#primaryButton:pressed {{ background: {tokens.action_primary_pressed}; }}"
-            )
-            download.setFixedHeight(20)
-            download.clicked.connect(lambda checked=False, model_id=model["id"]: self._on_recommended_download(model_id))
-            heading_row.addWidget(download)
-            card_layout.addLayout(heading_row)
-            description = QLabel(f"{model['description']}  ·  {model['size']}")
-            description.setStyleSheet(f"color: {tokens.text_muted}; font-size: 10px; border: none; background: transparent;")
-            card_layout.addWidget(description)
-            progress = QProgressBar()
-            progress.setRange(0, 100)
-            progress.setValue(0)
-            progress.setTextVisible(False)
-            progress.setMaximumHeight(5)
-            progress.hide()
-            card_layout.addWidget(progress)
-            status = QLabel("")
-            status.setWordWrap(True)
-            status.setStyleSheet(f"color: {tokens.text_muted}; font-size: 10px; border: none; background: transparent;")
-            status.hide()
-            card_layout.addWidget(status)
-            recommended_layout.addWidget(card)
-            self.recommended_cards[model["id"]] = {
-                "model": model, "button": download, "progress": progress, "status": status,
-            }
-        self.mode_stack.addWidget(recommended_page)
-
-        advanced_page = QWidget()
-        advanced_layout = QVBoxLayout(advanced_page)
-        advanced_layout.setContentsMargins(0, 2, 0, 0)
-        advanced_heading = QLabel("Advanced")
-        advanced_heading.setStyleSheet("font-size: 14px; font-weight: 600;")
-        advanced_layout.addWidget(advanced_heading)
-        advanced_layout.addWidget(QLabel("Use your own model"))
-        self.btn_load = QPushButton("Choose GGUF File")
-        self.btn_load.setObjectName("primaryButton")
-        self.btn_load.setIcon(get_fa_icon("folder_open", theme, 15, custom_color=tokens.action_primary_text))
-        self.btn_load.setIconSize(QSize(15, 15))
-        self.btn_load.clicked.connect(self._browse_model_file)
-        advanced_layout.addWidget(self.btn_load)
-        local_helper = QLabel("Choose a compatible model from your computer.")
-        local_helper.setWordWrap(True)
-        local_helper.setStyleSheet(f"color: {tokens.text_muted}; font-size: 11px;")
-        advanced_layout.addWidget(local_helper)
         if not LLAMA_CPP_AVAILABLE:
-            advanced_layout.addSpacing(8)
-            advanced_layout.addWidget(self.warn_card)
+            adv_page_layout.addWidget(self.warn_card)
+        else:
+            self.warn_card.hide()
+
+        adv_page_layout.addStretch()
         self.mode_stack.addWidget(advanced_page)
+
+        # Scroll area for mode stack
         self.mode_scroll = QScrollArea()
         self.mode_scroll.setObjectName("modelSettingsScrollArea")
         self.mode_scroll.setWidgetResizable(True)
         self.mode_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.mode_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.mode_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.mode_scroll.setStyleSheet("""
+            QScrollArea { background: transparent; border: none; }
+            QScrollBar:vertical {
+                width: 6px;
+                background: transparent;
+                margin: 0px;
+            }
+            QScrollBar::handle:vertical {
+                background: rgba(255, 255, 255, 0.15);
+                border-radius: 3px;
+                min-height: 20px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: rgba(255, 255, 255, 0.25);
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+                background: none;
+                border: none;
+                height: 0px;
+            }
+        """)
+        self.mode_scroll.viewport().setStyleSheet("background: transparent;")
         self.mode_scroll.setWidget(self.mode_stack)
         layout.addWidget(self.mode_scroll, 1)
 
-        # Keep these existing path/progress fields as the bridge into the
-        # established loading worker and persistence flow; the path stays hidden.
+        # State / progress bar tracking widgets
         self.txt_model_path = QLineEdit(config.get("last_model_path", ""), self)
         self.txt_model_path.hide()
+        self.txt_model_path.textChanged.connect(self._update_selected_file_display)
+
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 0)
         self.progress_bar.hide()
         self.lbl_status = QLabel("")
         self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_status.hide()
+
+        # 4. Bottom Close action (bottom-right, visually secondary, no big empty space)
+        bottom_row = QHBoxLayout()
+        bottom_row.setContentsMargins(0, 0, 0, 0)
+        bottom_row.addStretch()
+
         self.btn_cancel = QPushButton("Close")
         self.btn_cancel.setObjectName("secondaryButton")
-        self.btn_cancel.setIcon(get_fa_icon("xmark", theme, 12))
-        self.btn_cancel.setIconSize(QSize(13, 13))
-        self.btn_cancel.setStyleSheet(
-            f"QPushButton#secondaryButton {{ min-height: 20px; max-height: 20px; "
-            f"padding: 1px 9px; font-size: 10px; border-radius: 7px; "
-            f"background: {tokens.action_secondary_bg}; color: {tokens.action_secondary_text}; "
-            f"border: 1px solid {tokens.action_secondary_border}; }}"
-        )
-        self.btn_cancel.setFixedHeight(22)
+        self.btn_cancel.setIcon(get_fa_icon("xmark", theme, 11, custom_color=tokens.text_secondary))
+        self.btn_cancel.setIconSize(QSize(11, 11))
+        self.btn_cancel.setFixedHeight(28)
+        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cancel.setStyleSheet(f"""
+            QPushButton#secondaryButton {{
+                background-color: {tokens.action_secondary_bg};
+                color: {tokens.action_secondary_text};
+                border: 1px solid {tokens.action_secondary_border};
+                border-radius: 6px;
+                font-size: 12px;
+                font-weight: 500;
+                padding: 0 16px;
+            }}
+            QPushButton#secondaryButton:hover {{
+                background-color: {tokens.action_secondary_hover};
+                color: {tokens.text_primary};
+                border-color: {tokens.border_focus};
+            }}
+            QPushButton#secondaryButton:pressed {{
+                background-color: {tokens.action_secondary_pressed};
+            }}
+        """)
         self.btn_cancel.clicked.connect(self.reject)
-        close_row = QHBoxLayout()
-        close_row.addStretch()
-        close_row.addWidget(self.btn_cancel)
-        layout.addLayout(close_row)
-        self.btn_recommended_mode.setCheckable(True)
-        self.btn_advanced_mode.setCheckable(True)
-        self.btn_recommended_mode.setChecked(True)
-        self.btn_advanced_mode.setChecked(False)
-        self.btn_recommended_mode.clicked.connect(lambda: self._set_mode(0))
-        self.btn_advanced_mode.clicked.connect(lambda: self._set_mode(1))
+        bottom_row.addWidget(self.btn_cancel)
+        layout.addLayout(bottom_row)
+
         self._set_mode(0)
+        self._update_selected_file_display()
 
     def _set_mode(self, index):
         self.recommended_mode = index == 0
         self.mode_stack.setCurrentIndex(index)
-        self.btn_recommended_mode.setChecked(self.recommended_mode)
-        self.btn_advanced_mode.setChecked(not self.recommended_mode)
-        self.btn_recommended_mode.setText("Recommended")
-        self.btn_advanced_mode.setText("Advanced")
         tokens = get_tokens(config.get("theme", "dark"))
-        active_style = f"background: {tokens.accent_subtle}; color: {tokens.text_primary}; border: 1px solid {tokens.accent_border}; border-radius: 8px; padding: 2px 12px; min-height: 22px; max-height: 22px; font-weight: 600;"
-        idle_style = f"background: {tokens.bg_surface}; color: {tokens.text_secondary}; border: 1px solid {tokens.border_medium}; border-radius: 8px; padding: 2px 12px; min-height: 22px; max-height: 22px;"
-        self.btn_recommended_mode.setStyleSheet(active_style if self.recommended_mode else idle_style)
-        self.btn_advanced_mode.setStyleSheet(idle_style if self.recommended_mode else active_style)
-        self.btn_recommended_mode.setFixedHeight(22)
-        self.btn_advanced_mode.setFixedHeight(22)
-        self.btn_recommended_mode.setIcon(get_fa_icon("check", config.get("theme", "dark"), 13) if self.recommended_mode else QIcon())
-        self.btn_advanced_mode.setIcon(get_fa_icon("check", config.get("theme", "dark"), 13) if not self.recommended_mode else QIcon())
-        self.btn_recommended_mode.setIconSize(QSize(13, 13))
-        self.btn_advanced_mode.setIconSize(QSize(13, 13))
+        is_rec = index == 0
+        self.btn_recommended_mode.setChecked(is_rec)
+        self.btn_advanced_mode.setChecked(not is_rec)
+
+        active_style = f"""
+            QPushButton {{
+                background-color: {tokens.action_primary_bg};
+                color: {tokens.action_primary_text};
+                border: none;
+                border-radius: 4px;
+                font-size: 12px;
+                font-weight: 600;
+                padding: 0 16px;
+            }}
+        """
+        inactive_style = f"""
+            QPushButton {{
+                background-color: transparent;
+                color: {tokens.text_secondary};
+                border: none;
+                border-radius: 4px;
+                font-size: 12px;
+                font-weight: 500;
+                padding: 0 16px;
+            }}
+            QPushButton:hover {{
+                color: {tokens.text_primary};
+                background-color: {tokens.bg_surface_hover};
+            }}
+        """
+        self.btn_recommended_mode.setStyleSheet(active_style if is_rec else inactive_style)
+        self.btn_advanced_mode.setStyleSheet(inactive_style if is_rec else active_style)
+
+    def _update_selected_file_display(self):
+        path_str = self.txt_model_path.text().strip()
+        if path_str:
+            p = Path(path_str)
+            self.lbl_selected_filename.setText(p.name if p.name else path_str)
+            self.lbl_selected_filepath.setText(path_str)
+            self.selected_file_card.show()
+        else:
+            self.selected_file_card.hide()
 
     def _set_flow_state(self, state):
         try:
