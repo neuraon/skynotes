@@ -5,10 +5,10 @@ from datetime import datetime, timezone
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QToolButton,
     QMenu, QMessageBox, QLabel, QFrame, QScrollArea, QDialog,
-    QTreeWidget, QTreeWidgetItem, QToolTip, QApplication
+    QTreeWidget, QTreeWidgetItem, QToolTip, QApplication, QGraphicsDropShadowEffect
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QSize, QPoint, QMimeData, QTimer, QEvent
-from PyQt6.QtGui import QIcon, QAction, QDrag, QPixmap, QPainter, QColor, QFont, QKeySequence
+from PyQt6.QtGui import QIcon, QAction, QDrag, QPixmap, QPainter, QColor, QFont, QKeySequence, QKeyEvent
 
 from app.core.storage import storage
 from app.ui.icons import get_fa_icon
@@ -1031,6 +1031,203 @@ class _NotesListProxy:
         return len(self._sidebar.get_visible_notes())
 
 
+class NewMenuItem(QFrame):
+    """A balanced, centered row item inside NewDropdownMenu: [Icon] [Menu Label] [Shortcut]"""
+    triggered = pyqtSignal()
+
+    def __init__(self, icon_name: str, icon_color: str, label_text: str, shortcut_text: str = "", parent=None):
+        super().__init__(parent)
+        self._hovered = False
+        self._icon_name = icon_name
+        self._icon_color = icon_color
+        self.setObjectName("newMenuItem")
+        self.setFixedHeight(32)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 0, 10, 0)
+        layout.setSpacing(14)  # 12-16px gap between icon and text
+
+        # 1. Fixed-width icon container (18px) vertically & horizontally centered
+        self.icon_lbl = QLabel()
+        self.icon_lbl.setFixedSize(18, 18)
+        self.icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.icon_lbl.setStyleSheet("background: transparent; border: none;")
+        layout.addWidget(self.icon_lbl)
+
+        # 2. Menu label (all start at exact same position: 10 + 18 + 14 = 42px)
+        self.text_lbl = QLabel(label_text)
+        self.text_lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        self.text_lbl.setStyleSheet("font-size: 13px; font-weight: 500; background: transparent; border: none;")
+        layout.addWidget(self.text_lbl)
+
+        layout.addStretch()
+
+        # 3. Shortcut aligned on the right
+        self.sc_lbl = QLabel(shortcut_text)
+        self.sc_lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
+        self.sc_lbl.setStyleSheet("font-size: 11px; font-weight: 500; background: transparent; border: none;")
+        layout.addWidget(self.sc_lbl)
+
+    def apply_theme(self, theme: str, icon_color: str):
+        self._icon_color = icon_color
+        tokens = get_tokens(theme)
+        pix = get_fa_icon(self._icon_name, theme, 14, custom_color=self._icon_color).pixmap(14, 14)
+        self.icon_lbl.setPixmap(pix)
+        self.text_lbl.setStyleSheet(f"font-size: 13px; font-weight: 500; color: {tokens.text_primary}; background: transparent; border: none;")
+        self.sc_lbl.setStyleSheet(f"font-size: 11px; font-weight: 500; color: {tokens.text_muted}; background: transparent; border: none;")
+        self.update_highlight(self._hovered, theme)
+
+    def update_highlight(self, highlighted: bool, theme: str = "dark"):
+        self._hovered = highlighted
+        tokens = get_tokens(theme)
+        bg = tokens.bg_surface_hover if highlighted else "transparent"
+        self.setStyleSheet(f"""
+            QFrame#newMenuItem {{
+                background-color: {bg};
+                border-radius: 6px;
+                border: none;
+            }}
+        """)
+
+    def enterEvent(self, event):
+        parent = self.parentWidget()
+        theme = getattr(parent, "_current_theme", "dark")
+        self.update_highlight(True, theme)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        parent = self.parentWidget()
+        theme = getattr(parent, "_current_theme", "dark")
+        self.update_highlight(False, theme)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.triggered.emit()
+        super().mousePressEvent(event)
+
+
+class NewDropdownMenu(QFrame):
+    """Anchored dropdown popup for '+ New' with centered balanced layout, equal margins, and fixed icon column."""
+
+    note_requested = pyqtSignal()
+    folder_requested = pyqtSignal()
+
+    def __init__(self, theme: str = "dark", parent=None):
+        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("newDropdownMenu")
+        self.setFixedWidth(200)
+        self._current_theme = theme
+
+        # Subtle elevation shadow
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(16)
+        shadow.setXOffset(0)
+        shadow.setYOffset(4)
+        shadow.setColor(QColor(0, 0, 0, 75))
+        self.setGraphicsEffect(shadow)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setSpacing(2)
+
+        tokens = get_tokens(theme)
+
+        self.item_note = NewMenuItem("file", tokens.note_icon, "New Note", "Ctrl+N", self)
+        self.item_note.triggered.connect(self._on_note)
+        layout.addWidget(self.item_note)
+
+        self.item_folder = NewMenuItem("folder_plus", tokens.folder_icon, "New Folder", "", self)
+        self.item_folder.triggered.connect(self._on_folder)
+        layout.addWidget(self.item_folder)
+
+        self.items = [self.item_note, self.item_folder]
+        self._selected_idx = -1
+        self.apply_theme(theme)
+
+    def apply_theme(self, theme: str):
+        self._current_theme = theme
+        tokens = get_tokens(theme)
+        self.setStyleSheet(f"""
+            QFrame#newDropdownMenu {{
+                background-color: {tokens.bg_surface_elevated};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 8px;
+            }}
+        """)
+        self.item_note.apply_theme(theme, tokens.note_icon)
+        self.item_folder.apply_theme(theme, tokens.folder_icon)
+
+    def _on_note(self):
+        self.close()
+        self.note_requested.emit()
+
+    def _on_folder(self):
+        self.close()
+        self.folder_requested.emit()
+
+    def keyPressEvent(self, event: QKeyEvent):
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+            event.accept()
+        elif event.key() in (Qt.Key.Key_Down, Qt.Key.Key_Tab):
+            self._selected_idx = (self._selected_idx + 1) % len(self.items)
+            self._highlight_selected()
+            event.accept()
+        elif event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Backtab):
+            self._selected_idx = (self._selected_idx - 1) % len(self.items)
+            self._highlight_selected()
+            event.accept()
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if 0 <= self._selected_idx < len(self.items):
+                self.items[self._selected_idx].triggered.emit()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def _highlight_selected(self):
+        for i, item in enumerate(self.items):
+            item.update_highlight(i == self._selected_idx, self._current_theme)
+
+    def popup_at(self, btn: QPushButton, win: QWidget = None):
+        """Open the popup anchored to the top-right of btn with a 4px gap, boundary clamped."""
+        self._selected_idx = -1
+        self._highlight_selected()
+
+        self.adjustSize()
+        pw = self.width()
+        ph = self.height()
+
+        btn_global = btn.mapToGlobal(btn.rect().topLeft())
+        btn_w = btn.width()
+        gap = 4
+
+        x = btn_global.x() + btn_w + gap
+        y = btn_global.y()
+
+        if win:
+            win_geo = win.geometry()
+            win_tl = win.mapToGlobal(win_geo.topLeft())
+            win_right = win_tl.x() + win_geo.width()
+            win_bottom = win_tl.y() + win_geo.height()
+            win_left = win_tl.x()
+            win_top = win_tl.y()
+
+            # If the popup overflows right, open on the left side of the button
+            if x + pw > win_right:
+                x = btn_global.x() - pw - gap
+                if x < win_left:
+                    x = win_left + gap
+
+            # If the popup overflows bottom, push it up
+            if y + ph > win_bottom:
+                y = max(win_top + gap, win_bottom - ph - gap)
+
+        self.move(x, y)
+        self.show()
+
+
 class NotesSidebar(QFrame):
     """Modern productivity-focused File Management Sidebar with breadcrumbs, inline rename, and grid/list views."""
 
@@ -1105,15 +1302,10 @@ class NotesSidebar(QFrame):
         self.btn_new.setFixedHeight(UI.BUTTON_HEIGHT)
         self.btn_new.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.menu_new = QMenu(self)
-        self.action_new_note = self.menu_new.addAction("New Note")
-        self.action_new_note.setShortcut(QKeySequence("Ctrl+N"))
-        self.action_new_note.triggered.connect(self._create_new_note)
-
-        self.action_new_folder = self.menu_new.addAction("New Folder")
-        self.action_new_folder.triggered.connect(self._create_new_folder)
-        # Open the menu via a custom handler instead of setMenu(), so we
-        # control anchoring (top-right of the button, with boundary clamping).
+        self.menu_new = NewDropdownMenu(self._current_theme, self)
+        self.menu_new.note_requested.connect(self._create_new_note)
+        self.menu_new.folder_requested.connect(self._create_new_folder)
+        # Open the menu via a custom handler so we control anchoring and centered balanced layout.
         self.btn_new.clicked.connect(self._show_new_menu)
         toolbar.addWidget(self.btn_new)
         main_layout.addLayout(toolbar)
@@ -1182,27 +1374,8 @@ class NotesSidebar(QFrame):
                 background-color: {tokens.action_primary_pressed};
             }}
         """)
-        self.action_new_note.setIcon(get_fa_icon("file", theme, 13, custom_color=tokens.note_icon))
-        self.action_new_folder.setIcon(get_fa_icon("folder_plus", theme, 13, custom_color=tokens.folder_icon))
-
-        self.menu_new.setStyleSheet(f"""
-            QMenu {{
-                background-color: {tokens.bg_surface_elevated};
-                color: {tokens.text_primary};
-                border: 1px solid {tokens.border_medium};
-                border-radius: 6px;
-                padding: 4px;
-            }}
-            QMenu::item {{
-                padding: 6px 20px 6px 8px;
-                border-radius: 4px;
-                font-size: 12px;
-            }}
-            QMenu::item:selected {{
-                background-color: {tokens.bg_surface_hover};
-                color: {tokens.text_primary};
-            }}
-        """)
+        if hasattr(self, "menu_new") and isinstance(self.menu_new, NewDropdownMenu):
+            self.menu_new.apply_theme(theme)
 
         # Leading search icon
         if not hasattr(self, "search_action"):
@@ -1687,44 +1860,9 @@ class NotesSidebar(QFrame):
         self.refresh_items()
 
     def _show_new_menu(self):
-        """Open the New menu anchored to the top-right of btn_new, clamped to the app window."""
-        btn = self.btn_new
-        menu = self.menu_new
+        """Open the New menu anchored to the top-right of btn_new with centered balanced layout."""
+        self.menu_new.popup_at(self.btn_new, self.window())
 
-        # Compute the menu's preferred size so we know its dimensions.
-        menu.adjustSize()
-        mw, mh = menu.sizeHint().width(), menu.sizeHint().height()
-
-        # Button geometry in global screen coordinates.
-        btn_global = btn.mapToGlobal(btn.rect().topLeft())
-        btn_w = btn.width()
-        btn_h = btn.height()
-        gap = 4  # px gap between button and menu
-
-        # Primary position: right side of the button, aligned with top edge.
-        x = btn_global.x() + btn_w + gap
-        y = btn_global.y()
-
-        # Clamp to the application window boundaries.
-        win = self.window()
-        if win:
-            win_geo = win.geometry()
-            win_right = win.mapToGlobal(win_geo.topLeft()).x() + win_geo.width()
-            win_bottom = win.mapToGlobal(win_geo.topLeft()).y() + win_geo.height()
-            win_left = win.mapToGlobal(win_geo.topLeft()).x()
-            win_top = win.mapToGlobal(win_geo.topLeft()).y()
-
-            # If the menu overflows right, try left side of the button.
-            if x + mw > win_right:
-                x = btn_global.x() - mw - gap
-                if x < win_left:
-                    x = win_left + gap
-
-            # If the menu overflows bottom, push it up.
-            if y + mh > win_bottom:
-                y = max(win_top + gap, win_bottom - mh - gap)
-
-        menu.exec(QPoint(x, y))
 
     def _create_new_note(self):
         # Save previous note if window has unsaved changes before creating new one

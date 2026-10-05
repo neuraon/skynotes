@@ -17,6 +17,7 @@ except ImportError:
 from app.config import config
 from app.core.storage import storage
 from app.core.exporter import Exporter
+from app.core.nt_format import NTDocument, NTFormatError, UnsupportedNTVersion, load_nt, save_nt, with_nt_extension
 from app.ui.sidebar import NotesSidebar
 from app.ui.editor import DocumentEditor
 from app import __version__
@@ -44,6 +45,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(960, 600)
 
         self.current_note_id: Optional[int] = None
+        self.current_nt_path: Optional[Path] = None
         self.is_loading_note = False
 
         self.sidebar_last_width = 260
@@ -103,6 +105,7 @@ class MainWindow(QMainWindow):
         self.ai_panel = AIPanel(self._get_active_note_data, self)
         self.ai_panel.insert_to_note_requested.connect(self._on_insert_ai_text)
         self.ai_panel.replace_selection_requested.connect(self._on_replace_ai_selection)
+        self.ai_panel.source_open_requested.connect(self._open_ai_source)
         self.ai_panel.collapse_requested.connect(self._collapse_ai_panel)
         self.editor.text_edit.selectionChanged.connect(
             lambda: self.ai_panel.set_selection_context(bool(self.editor.get_selected_text()))
@@ -135,7 +138,21 @@ class MainWindow(QMainWindow):
         # 6. Status Bar
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
-        self.status_bar.showMessage("Ready | 100% Offline Mode Active")
+        self.status_bar.showMessage("Ready | Local AI · Web search on demand")
+
+    def _open_ai_source(self, url: str):
+        from app.ai.web_search import _public_http_url
+        safe_url = _public_http_url(url)
+        if not safe_url:
+            return
+        try:
+            from app.ui.source_browser import SourceBrowserDialog
+        except ImportError:
+            self.status_bar.showMessage("In-app source reading needs PyQt6-WebEngine. Install the project requirements and restart.", 7000)
+            return
+        if not getattr(self, "source_browser", None):
+            self.source_browser = SourceBrowserDialog(self)
+        self.source_browser.open_url(safe_url)
 
     def _setup_menu_bar(self):
         menubar = self.menuBar()
@@ -149,10 +166,24 @@ class MainWindow(QMainWindow):
         self.action_new.triggered.connect(self.sidebar._create_new_note)
         menu_file.addAction(self.action_new)
 
+        self.action_open_nt = QAction("&Open Skynotes Document...", self)
+        self.action_open_nt.setShortcut(QKeySequence.StandardKey.Open)
+        self.action_open_nt.triggered.connect(self._open_nt_dialog)
+        menu_file.addAction(self.action_open_nt)
+
         self.action_save = QAction("&Save Note", self)
         self.action_save.setShortcut(QKeySequence.StandardKey.Save)
         self.action_save.triggered.connect(self._save_current_note_now)
         menu_file.addAction(self.action_save)
+
+        self.action_save_as_nt = QAction("Save &As Skynotes Document...", self)
+        self.action_save_as_nt.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        self.action_save_as_nt.triggered.connect(self._save_as_nt)
+        menu_file.addAction(self.action_save_as_nt)
+
+        self.action_register_nt = QAction("Register .nt File Type...", self)
+        self.action_register_nt.triggered.connect(self._register_nt_association)
+        menu_file.addAction(self.action_register_nt)
 
         menu_file.addSeparator()
 
@@ -431,11 +462,26 @@ class MainWindow(QMainWindow):
         if not note:
             return
 
+        native_document = None
+        native_path = Path(note["source_path"]) if note.get("source_path") else None
+        if native_path:
+            try:
+                native_document = load_nt(native_path)
+            except (NTFormatError, OSError):
+                native_path = None
+
         self.is_loading_note = True
         self.current_note_id = note_id
+        self.current_nt_path = native_path
         self.has_unsaved_changes = False
         self.first_unsaved_time = None
-        self.editor.set_content(note["title"], note["content_html"])
+        self.editor.set_content(
+            native_document.title if native_document else note["title"],
+            native_document.html if native_document else note["content_html"],
+        )
+        if native_document:
+            self.editor.set_page_size(native_document.page_size)
+            self.editor.set_margins(*native_document.margins_mm)
         self.is_loading_note = False
         self.setWindowTitle(f"{note['title']} - Skynotes by Neuraon")
         self.status_bar.showMessage(f"Loaded: {note['title']}", 2500)
@@ -464,7 +510,7 @@ class MainWindow(QMainWindow):
 
         if not self.current_note_id:
             if (not title or title == "Untitled Document") and not plain.strip():
-                return
+                return False
             self.current_note_id = storage.create_note(
                 title=title if title != "Untitled Document" else "Untitled Note",
                 folder_id=self.sidebar.current_folder_id,
@@ -480,12 +526,21 @@ class MainWindow(QMainWindow):
                 content_plain=plain,
             )
 
+        if self.current_nt_path:
+            try:
+                self._write_current_nt(self.current_nt_path)
+            except (NTFormatError, OSError) as exc:
+                self.status_bar.showMessage("The app note was saved, but the .nt file could not be updated.", 7000)
+                QMessageBox.warning(self, "Skynotes document not saved", str(exc))
+                return False
+
         self.has_unsaved_changes = False
         self.first_unsaved_time = None
         self.editor.set_saved_status("Saved")
         self.setWindowTitle(f"{title} - Skynotes by Neuraon")
         self.status_bar.showMessage(status_msg, 2000)
         self.sidebar.refresh_notes()
+        return True
 
     def _auto_save_current_note(self):
         if not self.has_unsaved_changes:
@@ -495,6 +550,95 @@ class MainWindow(QMainWindow):
     def _save_current_note_now(self):
         self.save_timer.stop()
         self._persist_current_note("Note saved successfully.")
+
+    def _nt_document(self) -> NTDocument:
+        return NTDocument(
+            title=self.editor.get_title(), html=self.editor.get_html(),
+            page_size=self.editor.current_page_size,
+            margins_mm=tuple(self.editor.current_margins_mm),
+        )
+
+    def _write_current_nt(self, path: Path) -> Path:
+        saved_path = save_nt(path, self._nt_document())
+        self.current_nt_path = saved_path
+        return saved_path
+
+    def _open_nt_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Open Skynotes Document", "", "Skynotes Documents (*.nt)")
+        if path:
+            self._open_nt_file(path)
+
+    def _open_nt_file(self, path: str | Path):
+        # Parse and validate before saving or replacing the current editor state.
+        try:
+            document = load_nt(path)
+        except UnsupportedNTVersion as exc:
+            QMessageBox.information(self, "Skynotes document version not supported", str(exc))
+            return False
+        except (NTFormatError, OSError) as exc:
+            QMessageBox.warning(self, "Could not open Skynotes document", str(exc))
+            return False
+
+        if self.has_unsaved_changes and not self._persist_current_note("Previous note saved."):
+            return False
+        try:
+            native_path = Path(path).resolve()
+            existing = storage.get_note_by_source_path(native_path)
+            if existing:
+                note_id = existing["id"]
+                storage.update_note(note_id, title=document.title, content_html=document.html,
+                                    content_plain="", source_path=native_path)
+            else:
+                note_id = storage.create_note(
+                    title=document.title, folder_id=self.sidebar.current_folder_id,
+                    content_html=document.html, content_plain="", source_path=native_path,
+                )
+            self.sidebar.refresh_notes()
+            self._load_note(note_id)
+            self.is_loading_note = True
+            self.editor.set_page_size(document.page_size)
+            self.editor.set_margins(*document.margins_mm)
+            self.is_loading_note = False
+            self.current_nt_path = native_path
+            self.has_unsaved_changes = False
+            self.first_unsaved_time = None
+            self.setWindowTitle(f"{document.title} - Skynotes by Neuraon")
+            self.status_bar.showMessage(f"Opened {Path(path).name}", 3000)
+            return True
+        except Exception as exc:
+            self.is_loading_note = False
+            QMessageBox.warning(self, "Could not open Skynotes document", f"The document could not be added to your workspace.\n{exc}")
+            return False
+
+    def _save_as_nt(self):
+        suggested = with_nt_extension(Path(self.editor.get_title())).name
+        path, _ = QFileDialog.getSaveFileName(self, "Save Skynotes Document As", suggested, "Skynotes Documents (*.nt)")
+        if not path:
+            return False
+        target = with_nt_extension(path)
+        try:
+            target = save_nt(target, self._nt_document())
+            self.current_nt_path = target
+            if self.current_note_id:
+                storage.update_note(self.current_note_id, source_path=target)
+            # Keep the existing note index/search database synchronized too.
+            if not self._persist_current_note("Skynotes document saved."):
+                self.has_unsaved_changes = False
+                self.first_unsaved_time = None
+                self.editor.set_saved_status("Saved")
+            self.status_bar.showMessage(f"Saved {target.name}", 3000)
+            return True
+        except (NTFormatError, OSError) as exc:
+            QMessageBox.warning(self, "Could not save Skynotes document", str(exc))
+            return False
+
+    def _register_nt_association(self):
+        from app.core.file_association import register_nt_file_association
+        success, message = register_nt_file_association()
+        if success:
+            QMessageBox.information(self, "Skynotes .nt documents", message)
+        else:
+            QMessageBox.warning(self, "Skynotes .nt documents", message)
 
     def _on_note_deleted(self, note_id: int):
         if self.current_note_id == note_id:
@@ -564,6 +708,7 @@ class MainWindow(QMainWindow):
     def _open_model_dialog(self):
         dialog = ModelDialog(self)
         dialog.model_loaded.connect(lambda name: self.ai_panel.update_model_status())
+        dialog.center_on_window()
         dialog.exec()
 
     def _restore_saved_model(self):

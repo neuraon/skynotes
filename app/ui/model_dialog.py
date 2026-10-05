@@ -1310,3 +1310,17 @@ class ModelDialog(QDialog):
             event.ignore()
             return
         event.accept()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.center_on_window()
+
+    def center_on_window(self):
+        """Position the dialog exactly at the horizontal and vertical center of the application window."""
+        win = self.parentWidget()
+        if win:
+            win = win.window()
+            center = win.geometry().center()
+            frame_w = self.frameGeometry().width() if self.frameGeometry().isValid() else self.width()
+            frame_h = self.frameGeometry().height() if self.frameGeometry().isValid() else self.height()
+            self.move(center.x() - frame_w // 2, center.y() - frame_h // 2)
