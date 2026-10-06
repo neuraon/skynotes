@@ -14,6 +14,7 @@ from app.core.storage import storage
 from app.ui.icons import get_fa_icon
 from app.config import config
 from app.ui.style import get_tokens, UI
+from app.ui.menu import SkynotesDropdownMenu, SkynotesMenuItem, SkynotesMenuSeparator
 
 MIME_TYPE_ITEM = "application/x-skynotes-item"
 
@@ -958,67 +959,61 @@ class FileItemWidget(QFrame):
             self.btn_more.setVisible(True)
 
     def _show_options_menu(self, global_pos: Optional[QPoint] = None):
-        menu = QMenu(self)
         theme = self.theme
         tokens = get_tokens(theme)
+        menu = SkynotesDropdownMenu(theme=theme, parent=self.window(), width=280)
 
-        menu.setStyleSheet(f"""
-            QMenu {{
-                background-color: {tokens.bg_surface_elevated};
-                color: {tokens.text_primary};
-                border: 1px solid {tokens.border_medium};
-                border-radius: 6px;
-                padding: 4px;
-            }}
-            QMenu::item {{
-                padding: 6px 22px 6px 8px;
-                border-radius: 4px;
-                font-size: 12px;
-            }}
-            QMenu::item:selected {{
-                background-color: {tokens.bg_surface_hover};
-                color: {tokens.text_primary};
-            }}
-            QMenu::separator {{
-                height: 1px;
-                background-color: {tokens.border_subtle};
-                margin: 4px 6px;
-            }}
-        """)
+        act_icon = "folder_open" if self.item_type == "folder" else "file"
+        icon_color = tokens.folder_icon if self.item_type == "folder" else tokens.note_icon
 
-        act_icon = get_fa_icon("folder_open" if self.item_type == "folder" else "file", theme, 13, custom_color=tokens.folder_icon if self.item_type == "folder" else tokens.note_icon)
-        act_open = menu.addAction(act_icon, "Open")
-        act_rename = menu.addAction(get_fa_icon("pen", theme, 13, custom_color=tokens.accent), "Rename (F2)")
-        act_duplicate = menu.addAction(get_fa_icon("copy", theme, 13), "Duplicate")
-        act_move = menu.addAction(get_fa_icon("arrow_turn_right", theme, 13), "Move to...")
+        menu.add_item(
+            icon_name=act_icon,
+            icon_color=icon_color,
+            label_text="Open",
+            callback=lambda: self.open_requested.emit(self.item_type, self.item_id),
+        )
+        menu.add_item(
+            icon_name="pen",
+            icon_color=tokens.accent,
+            label_text="Rename",
+            shortcut_text="F2",
+            callback=lambda: QTimer.singleShot(30, self.start_rename),
+        )
+        menu.add_item(
+            icon_name="copy",
+            icon_color=tokens.text_muted,
+            label_text="Duplicate",
+            callback=lambda: self.duplicate_requested.emit(self.item_type, self.item_id),
+        )
+        menu.add_item(
+            icon_name="arrow_turn_right",
+            icon_color=tokens.text_muted,
+            label_text="Move to...",
+            callback=lambda: self.move_requested.emit(self.item_type, self.item_id),
+        )
 
-        act_pin = None
         if self.item_type == "note":
             is_pinned = bool(self.data.get("is_pinned", 0))
-            act_pin = menu.addAction(get_fa_icon("bookmark", theme, 13, custom_color=tokens.pin_icon), "Unpin Note" if is_pinned else "Pin to Top")
+            pin_label = "Unpin Note" if is_pinned else "Pin to Top"
+            menu.add_item(
+                icon_name="bookmark",
+                icon_color=tokens.pin_icon,
+                label_text=pin_label,
+                callback=lambda: self.pin_toggled.emit(self.item_id, not bool(self.data.get("is_pinned", 0))),
+            )
 
-        menu.addSeparator()
-        act_delete = menu.addAction(get_fa_icon("trash", theme, 13, custom_color=tokens.danger), f"Delete {'Folder' if self.item_type == 'folder' else 'Note'}")
+        menu.add_separator()
+        del_label = f"Delete {'Folder' if self.item_type == 'folder' else 'Note'}"
+        menu.add_item(
+            icon_name="trash",
+            icon_color=tokens.danger,
+            label_text=del_label,
+            callback=lambda: self.delete_requested.emit(self.item_type, self.item_id, self.get_title()),
+            custom_text_color=tokens.danger,
+        )
 
         pos = global_pos if isinstance(global_pos, QPoint) else self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height()))
-        action = menu.exec(pos)
-
-        if not self.is_hovered:
-            self.btn_more.setVisible(False)
-
-        if action == act_open:
-            self.open_requested.emit(self.item_type, self.item_id)
-        elif action == act_rename:
-            QTimer.singleShot(30, self.start_rename)
-        elif action == act_duplicate:
-            self.duplicate_requested.emit(self.item_type, self.item_id)
-        elif action == act_move:
-            self.move_requested.emit(self.item_type, self.item_id)
-        elif action == act_pin:
-            is_pinned = bool(self.data.get("is_pinned", 0))
-            self.pin_toggled.emit(self.item_id, not is_pinned)
-        elif action == act_delete:
-            self.delete_requested.emit(self.item_type, self.item_id, self.get_title())
+        menu.popup_at_pos(pos, self.window())
 
 
 class _NotesListProxy:
@@ -1031,201 +1026,42 @@ class _NotesListProxy:
         return len(self._sidebar.get_visible_notes())
 
 
-class NewMenuItem(QFrame):
-    """A balanced, centered row item inside NewDropdownMenu: [Icon] [Menu Label] [Shortcut]"""
-    triggered = pyqtSignal()
-
-    def __init__(self, icon_name: str, icon_color: str, label_text: str, shortcut_text: str = "", parent=None):
-        super().__init__(parent)
-        self._hovered = False
-        self._icon_name = icon_name
-        self._icon_color = icon_color
-        self.setObjectName("newMenuItem")
-        self.setFixedHeight(32)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 0, 10, 0)
-        layout.setSpacing(14)  # 12-16px gap between icon and text
-
-        # 1. Fixed-width icon container (18px) vertically & horizontally centered
-        self.icon_lbl = QLabel()
-        self.icon_lbl.setFixedSize(18, 18)
-        self.icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.icon_lbl.setStyleSheet("background: transparent; border: none;")
-        layout.addWidget(self.icon_lbl)
-
-        # 2. Menu label (all start at exact same position: 10 + 18 + 14 = 42px)
-        self.text_lbl = QLabel(label_text)
-        self.text_lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-        self.text_lbl.setStyleSheet("font-size: 13px; font-weight: 500; background: transparent; border: none;")
-        layout.addWidget(self.text_lbl)
-
-        layout.addStretch()
-
-        # 3. Shortcut aligned on the right
-        self.sc_lbl = QLabel(shortcut_text)
-        self.sc_lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
-        self.sc_lbl.setStyleSheet("font-size: 11px; font-weight: 500; background: transparent; border: none;")
-        layout.addWidget(self.sc_lbl)
-
-    def apply_theme(self, theme: str, icon_color: str):
-        self._icon_color = icon_color
-        tokens = get_tokens(theme)
-        pix = get_fa_icon(self._icon_name, theme, 14, custom_color=self._icon_color).pixmap(14, 14)
-        self.icon_lbl.setPixmap(pix)
-        self.text_lbl.setStyleSheet(f"font-size: 13px; font-weight: 500; color: {tokens.text_primary}; background: transparent; border: none;")
-        self.sc_lbl.setStyleSheet(f"font-size: 11px; font-weight: 500; color: {tokens.text_muted}; background: transparent; border: none;")
-        self.update_highlight(self._hovered, theme)
-
-    def update_highlight(self, highlighted: bool, theme: str = "dark"):
-        self._hovered = highlighted
-        tokens = get_tokens(theme)
-        bg = tokens.bg_surface_hover if highlighted else "transparent"
-        self.setStyleSheet(f"""
-            QFrame#newMenuItem {{
-                background-color: {bg};
-                border-radius: 6px;
-                border: none;
-            }}
-        """)
-
-    def enterEvent(self, event):
-        parent = self.parentWidget()
-        theme = getattr(parent, "_current_theme", "dark")
-        self.update_highlight(True, theme)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        parent = self.parentWidget()
-        theme = getattr(parent, "_current_theme", "dark")
-        self.update_highlight(False, theme)
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.triggered.emit()
-        super().mousePressEvent(event)
+NewMenuItem = SkynotesMenuItem
 
 
-class NewDropdownMenu(QFrame):
+class NewDropdownMenu(SkynotesDropdownMenu):
     """Anchored dropdown popup for '+ New' with centered balanced layout, equal margins, and fixed icon column."""
 
     note_requested = pyqtSignal()
     folder_requested = pyqtSignal()
 
     def __init__(self, theme: str = "dark", parent=None):
-        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        super().__init__(theme=theme, parent=parent, width=280)
         self.setObjectName("newDropdownMenu")
-        self.setFixedWidth(200)
-        self._current_theme = theme
-
-        # Subtle elevation shadow
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(16)
-        shadow.setXOffset(0)
-        shadow.setYOffset(4)
-        shadow.setColor(QColor(0, 0, 0, 75))
-        self.setGraphicsEffect(shadow)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(5, 5, 5, 5)
-        layout.setSpacing(2)
 
         tokens = get_tokens(theme)
 
-        self.item_note = NewMenuItem("file", tokens.note_icon, "New Note", "Ctrl+N", self)
-        self.item_note.triggered.connect(self._on_note)
-        layout.addWidget(self.item_note)
-
-        self.item_folder = NewMenuItem("folder_plus", tokens.folder_icon, "New Folder", "", self)
-        self.item_folder.triggered.connect(self._on_folder)
-        layout.addWidget(self.item_folder)
-
-        self.items = [self.item_note, self.item_folder]
-        self._selected_idx = -1
+        self.item_note = self.add_item(
+            icon_name="file",
+            icon_color=tokens.note_icon,
+            label_text="New Note",
+            shortcut_text="Ctrl+N",
+            callback=self._on_note,
+        )
+        self.item_folder = self.add_item(
+            icon_name="folder_plus",
+            icon_color=tokens.folder_icon,
+            label_text="New Folder",
+            shortcut_text="",
+            callback=self._on_folder,
+        )
         self.apply_theme(theme)
 
-    def apply_theme(self, theme: str):
-        self._current_theme = theme
-        tokens = get_tokens(theme)
-        self.setStyleSheet(f"""
-            QFrame#newDropdownMenu {{
-                background-color: {tokens.bg_surface_elevated};
-                border: 1px solid {tokens.border_medium};
-                border-radius: 8px;
-            }}
-        """)
-        self.item_note.apply_theme(theme, tokens.note_icon)
-        self.item_folder.apply_theme(theme, tokens.folder_icon)
-
     def _on_note(self):
-        self.close()
         self.note_requested.emit()
 
     def _on_folder(self):
-        self.close()
         self.folder_requested.emit()
-
-    def keyPressEvent(self, event: QKeyEvent):
-        if event.key() == Qt.Key.Key_Escape:
-            self.close()
-            event.accept()
-        elif event.key() in (Qt.Key.Key_Down, Qt.Key.Key_Tab):
-            self._selected_idx = (self._selected_idx + 1) % len(self.items)
-            self._highlight_selected()
-            event.accept()
-        elif event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Backtab):
-            self._selected_idx = (self._selected_idx - 1) % len(self.items)
-            self._highlight_selected()
-            event.accept()
-        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            if 0 <= self._selected_idx < len(self.items):
-                self.items[self._selected_idx].triggered.emit()
-            event.accept()
-        else:
-            super().keyPressEvent(event)
-
-    def _highlight_selected(self):
-        for i, item in enumerate(self.items):
-            item.update_highlight(i == self._selected_idx, self._current_theme)
-
-    def popup_at(self, btn: QPushButton, win: QWidget = None):
-        """Open the popup anchored to the top-right of btn with a 4px gap, boundary clamped."""
-        self._selected_idx = -1
-        self._highlight_selected()
-
-        self.adjustSize()
-        pw = self.width()
-        ph = self.height()
-
-        btn_global = btn.mapToGlobal(btn.rect().topLeft())
-        btn_w = btn.width()
-        gap = 4
-
-        x = btn_global.x() + btn_w + gap
-        y = btn_global.y()
-
-        if win:
-            win_geo = win.geometry()
-            win_tl = win.mapToGlobal(win_geo.topLeft())
-            win_right = win_tl.x() + win_geo.width()
-            win_bottom = win_tl.y() + win_geo.height()
-            win_left = win_tl.x()
-            win_top = win_tl.y()
-
-            # If the popup overflows right, open on the left side of the button
-            if x + pw > win_right:
-                x = btn_global.x() - pw - gap
-                if x < win_left:
-                    x = win_left + gap
-
-            # If the popup overflows bottom, push it up
-            if y + ph > win_bottom:
-                y = max(win_top + gap, win_bottom - ph - gap)
-
-        self.move(x, y)
-        self.show()
 
 
 class NotesSidebar(QFrame):
@@ -1744,47 +1580,43 @@ class NotesSidebar(QFrame):
                 self.note_deleted.emit(note_id)
 
     def _show_background_context_menu(self, global_pos: QPoint):
-        menu = QMenu(self)
         tokens = get_tokens(self._current_theme)
-        menu.setStyleSheet(f"""
-            QMenu {{
-                background-color: {tokens.bg_surface_elevated};
-                color: {tokens.text_primary};
-                border: 1px solid {tokens.border_medium};
-                border-radius: 6px;
-                padding: 4px;
-            }}
-            QMenu::item {{
-                padding: 6px 22px 6px 8px;
-                border-radius: 4px;
-                font-size: 12px;
-            }}
-            QMenu::item:selected {{
-                background-color: {tokens.bg_surface_hover};
-                color: {tokens.text_primary};
-            }}
-            QMenu::separator {{
-                height: 1px;
-                background-color: {tokens.border_subtle};
-                margin: 4px 6px;
-            }}
-        """)
-        act_new_note = menu.addAction(get_fa_icon("file", self._current_theme, 13, custom_color=tokens.note_icon), "New Note (Ctrl+N)")
-        act_new_folder = menu.addAction(get_fa_icon("folder_plus", self._current_theme, 13, custom_color=tokens.folder_icon), "New Folder")
-        menu.addSeparator()
-        act_paste = menu.addAction(get_fa_icon("clipboard", self._current_theme, 13), "Paste (Ctrl+V)")
-        act_paste.setEnabled(bool(self._clipboard and self._clipboard.get("items")))
-        act_select_all = menu.addAction("Select All (Ctrl+A)")
+        menu = SkynotesDropdownMenu(theme=self._current_theme, parent=self.window(), width=280)
 
-        action = menu.exec(global_pos)
-        if action == act_new_note:
-            self._create_new_note()
-        elif action == act_new_folder:
-            self._create_new_folder()
-        elif action == act_paste:
-            self.paste_clipboard()
-        elif action == act_select_all:
-            self.select_all()
+        menu.add_item(
+            icon_name="file",
+            icon_color=tokens.note_icon,
+            label_text="New Note",
+            shortcut_text="Ctrl+N",
+            callback=self._create_new_note,
+        )
+        menu.add_item(
+            icon_name="folder_plus",
+            icon_color=tokens.folder_icon,
+            label_text="New Folder",
+            shortcut_text="",
+            callback=self._create_new_folder,
+        )
+        menu.add_separator()
+
+        can_paste = bool(self._clipboard and self._clipboard.get("items"))
+        menu.add_item(
+            icon_name="clipboard",
+            icon_color=tokens.text_muted,
+            label_text="Paste",
+            shortcut_text="Ctrl+V",
+            callback=self.paste_clipboard,
+            enabled=can_paste,
+        )
+        menu.add_item(
+            icon_name=None,
+            icon_color=None,
+            label_text="Select All",
+            shortcut_text="Ctrl+A",
+            callback=self.select_all,
+        )
+
+        menu.popup_at_pos(global_pos, self.window())
 
     def eventFilter(self, watched, event):
         if watched in (self.scroll_area.viewport(), self.items_container):

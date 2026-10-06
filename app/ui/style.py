@@ -1147,28 +1147,39 @@ QMenu {{
     background-color: {t.bg_surface_elevated};
     color: {t.text_primary};
     border: 1px solid {t.border_medium};
-    border-radius: {UI.RADIUS_LG}px;
-    padding: 5px;
+    border-radius: 8px;
+    padding: 6px;
 }}
 
 QMenu::item {{
-    padding: 6px 12px;
+    padding: 0px 16px;
     margin: 1px 2px;
-    border-radius: {UI.RADIUS_SM}px;
-    min-height: 28px;
-    font-size: 13px;
+    border-radius: 6px;
+    min-height: 38px;
+    font-size: 14px;
+    font-weight: 500;
     text-align: left;
 }}
 
 QMenu::item:selected {{
-    background-color: {t.bg_surface_hover};
+    background-color: {"rgba(99, 102, 241, 0.14)" if t.name == "dark" else "rgba(79, 70, 229, 0.08)"};
     color: {t.text_primary};
+}}
+
+QMenu::item:pressed {{
+    background-color: {"rgba(99, 102, 241, 0.28)" if t.name == "dark" else "rgba(79, 70, 229, 0.18)"};
+    color: {t.text_primary};
+}}
+
+QMenu::item:disabled {{
+    color: {t.text_disabled};
+    background-color: transparent;
 }}
 
 QMenu::separator {{
     height: 1px;
     background-color: {t.border_subtle};
-    margin: 4px 6px;
+    margin: 8px 12px;
 }}
 
 /* Splitters & Resize Handles */
