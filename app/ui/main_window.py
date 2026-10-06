@@ -6,7 +6,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton
 )
 from PyQt6.QtCore import Qt, QTimer, QUrl
-from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices, QIcon
+from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices, QIcon, QShortcut
+from app.ui.desktop_menu import DesktopMenuBar, DesktopDropdownMenu
 
 try:
     from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
@@ -155,222 +156,283 @@ class MainWindow(QMainWindow):
         self.source_browser.open_url(safe_url)
 
     def _setup_menu_bar(self):
-        menubar = self.menuBar()
         theme = config.get("theme", "dark")
+        tokens = get_tokens(theme)
 
-        # File Menu
-        menu_file = menubar.addMenu("&File")
+        # 1. Hide native OS menubar and instantiate professional DesktopMenuBar
+        self.menuBar().hide()
+        self.desktop_menu_bar = DesktopMenuBar(theme=theme, parent=self)
+        self.setMenuWidget(self.desktop_menu_bar)
 
+        # 2. Top-level menus with content-aware widths
+        menu_file = self.desktop_menu_bar.add_menu("File", width_menu=340)
+        menu_edit = self.desktop_menu_bar.add_menu("Edit", width_menu=280)
+        menu_settings = self.desktop_menu_bar.add_menu("Settings", width_menu=250)
+        menu_ai = self.desktop_menu_bar.add_menu("AI Intelligence", width_menu=300)
+        menu_view = self.desktop_menu_bar.add_menu("View", width_menu=280)
+        menu_help = self.desktop_menu_bar.add_menu("Help", width_menu=220)
+        self.desktop_menu_bar.finish_setup()
+
+        # 3. Create global QActions attached to MainWindow
         self.action_new = QAction("&New Note", self)
         self.action_new.setShortcut(QKeySequence.StandardKey.New)
         self.action_new.triggered.connect(self.sidebar._create_new_note)
-        menu_file.addAction(self.action_new)
+        self.addAction(self.action_new)
 
         self.action_open_nt = QAction("&Open Skynotes Document...", self)
         self.action_open_nt.setShortcut(QKeySequence.StandardKey.Open)
         self.action_open_nt.triggered.connect(self._open_nt_dialog)
-        menu_file.addAction(self.action_open_nt)
+        self.addAction(self.action_open_nt)
 
         self.action_save = QAction("&Save Note", self)
         self.action_save.setShortcut(QKeySequence.StandardKey.Save)
         self.action_save.triggered.connect(self._save_current_note_now)
-        menu_file.addAction(self.action_save)
+        self.addAction(self.action_save)
 
         self.action_save_as_nt = QAction("Save &As Skynotes Document...", self)
         self.action_save_as_nt.setShortcut(QKeySequence("Ctrl+Shift+S"))
         self.action_save_as_nt.triggered.connect(self._save_as_nt)
-        menu_file.addAction(self.action_save_as_nt)
+        self.addAction(self.action_save_as_nt)
 
         self.action_register_nt = QAction("Register .nt File Type...", self)
         self.action_register_nt.triggered.connect(self._register_nt_association)
-        menu_file.addAction(self.action_register_nt)
-
-        menu_file.addSeparator()
+        self.addAction(self.action_register_nt)
 
         self.action_print = QAction("&Print...", self)
         self.action_print.setShortcut(QKeySequence("Ctrl+P"))
         self.action_print.triggered.connect(self._print_document)
-        menu_file.addAction(self.action_print)
+        self.addAction(self.action_print)
 
         self.action_pdf = QAction("Export to &PDF...", self)
         self.action_pdf.setShortcut(QKeySequence("Ctrl+Shift+E"))
         self.action_pdf.triggered.connect(self._export_pdf)
-        menu_file.addAction(self.action_pdf)
+        self.addAction(self.action_pdf)
 
         self.action_html = QAction("Export to &HTML...", self)
         self.action_html.triggered.connect(self._export_html)
-        menu_file.addAction(self.action_html)
+        self.addAction(self.action_html)
 
         self.action_txt = QAction("Export to &Text...", self)
         self.action_txt.triggered.connect(self._export_txt)
-        menu_file.addAction(self.action_txt)
-
-        menu_file.addSeparator()
+        self.addAction(self.action_txt)
 
         self.action_exit = QAction("E&xit", self)
         self.action_exit.triggered.connect(self.close)
-        menu_file.addAction(self.action_exit)
+        self.addAction(self.action_exit)
 
-        # Edit Menu
-        menu_edit = menubar.addMenu("&Edit")
+        # Populate File Dropdown (Exact Section 13 Redesign)
+        menu_file.add_command("New Note", "Ctrl+N", "plus", tokens.accent, self.action_new.trigger)
+        menu_file.add_command("Open Skynotes Document...", "Ctrl+O", "folder_open", tokens.folder_icon, self.action_open_nt.trigger)
+        menu_file.add_command("Save Note", "Ctrl+S", "file", tokens.note_icon, self.action_save.trigger)
+        menu_file.add_command("Save As Skynotes Document...", "Ctrl+Shift+S", "file", tokens.text_muted, self.action_save_as_nt.trigger)
+        menu_file.add_command("Register .nt File Type...", "", "gear", tokens.text_muted, self.action_register_nt.trigger)
+        menu_file.add_separator()
+        menu_file.add_command("Print...", "Ctrl+P", "print", tokens.text_muted, self.action_print.trigger)
+        menu_file.add_command("Export to PDF...", "Ctrl+Shift+E", "file_pdf", tokens.danger, self.action_pdf.trigger)
+        menu_file.add_command("Export to HTML...", "", "code", tokens.accent, self.action_html.trigger)
+        menu_file.add_command("Export to Text...", "", "file", tokens.text_muted, self.action_txt.trigger)
+        menu_file.add_separator()
+        menu_file.add_command("Exit", "", "xmark", tokens.text_muted, self.action_exit.trigger)
 
+        # Edit Actions
         self.action_undo = QAction("&Undo", self.editor.text_edit)
         self.action_undo.setShortcut(QKeySequence.StandardKey.Undo)
         self.action_undo.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_undo.triggered.connect(self.editor.text_edit.undo)
-        menu_edit.addAction(self.action_undo)
+        self.addAction(self.action_undo)
 
         self.action_redo = QAction("&Redo", self.editor.text_edit)
         self.action_redo.setShortcut(QKeySequence.StandardKey.Redo)
         self.action_redo.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_redo.triggered.connect(self.editor.text_edit.redo)
-        menu_edit.addAction(self.action_redo)
-
-        menu_edit.addSeparator()
+        self.addAction(self.action_redo)
 
         self.action_cut = QAction("Cu&t", self.editor.text_edit)
         self.action_cut.setShortcut(QKeySequence.StandardKey.Cut)
         self.action_cut.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_cut.triggered.connect(self.editor.text_edit.cut)
-        menu_edit.addAction(self.action_cut)
+        self.addAction(self.action_cut)
 
         self.action_copy = QAction("&Copy", self.editor.text_edit)
         self.action_copy.setShortcut(QKeySequence.StandardKey.Copy)
         self.action_copy.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_copy.triggered.connect(self.editor.text_edit.copy)
-        menu_edit.addAction(self.action_copy)
+        self.addAction(self.action_copy)
 
         self.action_paste = QAction("&Paste", self.editor.text_edit)
         self.action_paste.setShortcut(QKeySequence.StandardKey.Paste)
         self.action_paste.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_paste.triggered.connect(self.editor.text_edit.paste)
-        menu_edit.addAction(self.action_paste)
+        self.addAction(self.action_paste)
 
         self.action_select_all = QAction("Select &All", self.editor.text_edit)
         self.action_select_all.setShortcut(QKeySequence.StandardKey.SelectAll)
         self.action_select_all.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.action_select_all.triggered.connect(self.editor.text_edit.selectAll)
-        menu_edit.addAction(self.action_select_all)
-
-        menu_edit.addSeparator()
-
-        # AI Edit Options inside Edit Menu
-        self.menu_ai_edits = menu_edit.addMenu("&AI Edits & Code")
+        self.addAction(self.action_select_all)
 
         self.action_ai_suggest = QAction("Suggest &Edits for Document", self)
         self.action_ai_suggest.triggered.connect(lambda: self._trigger_ai_panel_task("suggest_edits"))
-        self.menu_ai_edits.addAction(self.action_ai_suggest)
+        self.addAction(self.action_ai_suggest)
 
         self.action_ai_code = QAction("Generate / Explain &Code", self)
         self.action_ai_code.triggered.connect(lambda: self._trigger_ai_panel_task("code"))
-        self.menu_ai_edits.addAction(self.action_ai_code)
+        self.addAction(self.action_ai_code)
 
         self.action_ai_polish = QAction("&Polish & Fix Grammar", self)
         self.action_ai_polish.triggered.connect(lambda: self._trigger_ai_panel_task("polish"))
-        self.menu_ai_edits.addAction(self.action_ai_polish)
+        self.addAction(self.action_ai_polish)
 
         self.action_ai_summarize = QAction("&Summarize in AI Panel", self)
         self.action_ai_summarize.triggered.connect(lambda: self._trigger_ai_panel_task("summarize"))
-        self.menu_ai_edits.addAction(self.action_ai_summarize)
+        self.addAction(self.action_ai_summarize)
 
-        # Shared settings entry point for local model and DSP preferences.
-        menu_settings = menubar.addMenu("&Settings")
+        # Populate Edit Dropdown
+        menu_edit.add_command("Undo", "Ctrl+Z", "undo", tokens.text_muted, self.action_undo.trigger)
+        menu_edit.add_command("Redo", "Ctrl+Y", "redo", tokens.text_muted, self.action_redo.trigger)
+        menu_edit.add_separator()
+        menu_edit.add_command("Cut", "Ctrl+X", "scissors", tokens.text_muted, self.action_cut.trigger)
+        menu_edit.add_command("Copy", "Ctrl+C", "copy", tokens.text_muted, self.action_copy.trigger)
+        menu_edit.add_command("Paste", "Ctrl+V", "clipboard", tokens.text_muted, self.action_paste.trigger)
+        menu_edit.add_command("Select All", "Ctrl+A", "grid", tokens.text_muted, self.action_select_all.trigger)
+        menu_edit.add_separator()
+        menu_edit.add_command("Suggest Edits for Document", "", "sparkles", tokens.accent, self.action_ai_suggest.trigger)
+        menu_edit.add_command("Generate / Explain Code", "", "code", tokens.accent, self.action_ai_code.trigger)
+        menu_edit.add_command("Polish & Fix Grammar", "", "pen", tokens.accent, self.action_ai_polish.trigger)
+        menu_edit.add_command("Summarize in AI Panel", "", "align_left", tokens.accent, self.action_ai_summarize.trigger)
+
+        # Settings Actions
         self.action_model = QAction("&Model Settings...", self)
         self.action_model.setShortcut(QKeySequence("Ctrl+M"))
         self.action_model.triggered.connect(self._open_model_dialog)
-        menu_settings.addAction(self.action_model)
+        self.addAction(self.action_model)
+
         self.action_ai_settings = QAction("AI &Writing Settings...", self)
         self.action_ai_settings.triggered.connect(self._open_ai_settings_dialog)
-        menu_settings.addAction(self.action_ai_settings)
+        self.addAction(self.action_ai_settings)
 
-        # AI Menu
-        menu_ai = menubar.addMenu("&AI Intelligence")
+        # Populate Settings Dropdown
+        menu_settings.add_command("Model Settings...", "Ctrl+M", "gear", tokens.accent, self.action_model.trigger)
+        menu_settings.add_command("AI Writing Settings...", "", "sparkles", tokens.accent, self.action_ai_settings.trigger)
 
+        # AI Intelligence Actions
         self.action_copilot = QAction("&AI Assistant (Ctrl+K)...", self)
         self.action_copilot.setShortcut(QKeySequence("Ctrl+K"))
         self.action_copilot.triggered.connect(self._on_copilot_shortcut)
-        menu_ai.addAction(self.action_copilot)
+        self.addAction(self.action_copilot)
 
         self.action_ai_suggest_main = QAction("&Suggest Edits to Document", self)
         self.action_ai_suggest_main.triggered.connect(lambda: self._trigger_ai_panel_task("suggest_edits"))
-        menu_ai.addAction(self.action_ai_suggest_main)
+        self.addAction(self.action_ai_suggest_main)
 
         self.action_ai_code_main = QAction("Generate / Explain &Code", self)
         self.action_ai_code_main.triggered.connect(lambda: self._trigger_ai_panel_task("code"))
-        menu_ai.addAction(self.action_ai_code_main)
+        self.addAction(self.action_ai_code_main)
 
         self.action_toggle_ai = QAction("Toggle &AI Side Panel", self)
         self.action_toggle_ai.setShortcut(QKeySequence("Ctrl+Shift+A"))
         self.action_toggle_ai.triggered.connect(self._toggle_ai_panel)
-        menu_ai.addAction(self.action_toggle_ai)
+        self.addAction(self.action_toggle_ai)
 
-        # View Menu
-        menu_view = menubar.addMenu("&View")
+        # Populate AI Intelligence Dropdown (Exact Section 14 Redesign)
+        menu_ai.add_command("AI Assistant (Ctrl+K)...", "Ctrl+K", "sparkles", tokens.accent, self.action_copilot.trigger)
+        menu_ai.add_command("Suggest Edits to Document", "", "pen", tokens.accent, self.action_ai_suggest_main.trigger)
+        menu_ai.add_command("Generate / Explain Code", "", "code", tokens.accent, self.action_ai_code_main.trigger)
+        menu_ai.add_separator()
+        menu_ai.add_command("Toggle AI Side Panel", "Ctrl+Shift+A", "robot", tokens.text_muted, self.action_toggle_ai.trigger)
 
+        # View Actions
         self.action_toggle_sidebar = QAction("Toggle &Notes Sidebar", self)
         self.action_toggle_sidebar.setShortcut(QKeySequence("Ctrl+Shift+S"))
         self.action_toggle_sidebar.triggered.connect(self._toggle_sidebar)
-        menu_view.addAction(self.action_toggle_sidebar)
-        menu_view.addAction(self.action_toggle_ai)
+        self.addAction(self.action_toggle_sidebar)
+
         self.action_pages = QAction("&Pages Panel...", self)
         self.action_pages.setShortcut(QKeySequence("Ctrl+Shift+P"))
         self.action_pages.triggered.connect(lambda: self.editor.show_pages_panel(self.ribbon.btn_pages))
-        menu_view.addAction(self.action_pages)
-
-        menu_view.addSeparator()
+        self.addAction(self.action_pages)
 
         self.action_dots = QAction("Show &Desk Dot Grid", self)
         self.action_dots.setCheckable(True)
         self.action_dots.setChecked(config.get("show_canvas_dots", False))
         self.action_dots.toggled.connect(self._toggle_canvas_dots)
-        menu_view.addAction(self.action_dots)
+        self.addAction(self.action_dots)
 
         self.action_word_suggestions = QAction("Word Suggestions While Typing", self)
         self.action_word_suggestions.setCheckable(True)
         self.action_word_suggestions.setChecked(config.get("word_suggestions", True))
         self.action_word_suggestions.toggled.connect(self._toggle_word_suggestions)
-        menu_view.addAction(self.action_word_suggestions)
+        self.addAction(self.action_word_suggestions)
 
         self.action_theme = QAction("Toggle &Dark / Light Theme", self)
         self.action_theme.triggered.connect(self._toggle_theme)
-        menu_view.addAction(self.action_theme)
-
-        menu_view.addSeparator()
+        self.addAction(self.action_theme)
 
         self.action_zoom_in = QAction("Zoom &In", self)
         self.action_zoom_in.setShortcuts([QKeySequence("Ctrl+="), QKeySequence("Ctrl++")])
         self.action_zoom_in.triggered.connect(self.editor.zoom_in)
-        menu_view.addAction(self.action_zoom_in)
+        self.addAction(self.action_zoom_in)
 
         self.action_zoom_out = QAction("Zoom &Out", self)
         self.action_zoom_out.setShortcut(QKeySequence("Ctrl+-"))
         self.action_zoom_out.triggered.connect(self.editor.zoom_out)
-        menu_view.addAction(self.action_zoom_out)
+        self.addAction(self.action_zoom_out)
 
         self.action_zoom_reset = QAction("&Reset Zoom (100%)", self)
         self.action_zoom_reset.setShortcut(QKeySequence("Ctrl+0"))
         self.action_zoom_reset.triggered.connect(self.editor.reset_zoom)
-        menu_view.addAction(self.action_zoom_reset)
+        self.addAction(self.action_zoom_reset)
 
         self.action_fit_width = QAction("Fit to &Width", self)
         self.action_fit_width.setShortcut(QKeySequence("Ctrl+Alt+W"))
         self.action_fit_width.triggered.connect(self.editor.fit_to_width)
-        menu_view.addAction(self.action_fit_width)
+        self.addAction(self.action_fit_width)
 
         self.action_fit_page = QAction("Fit to &Page", self)
         self.action_fit_page.setShortcut(QKeySequence("Ctrl+Alt+P"))
         self.action_fit_page.triggered.connect(self.editor.fit_to_page)
-        menu_view.addAction(self.action_fit_page)
+        self.addAction(self.action_fit_page)
 
-        # Help Menu
-        menu_help = menubar.addMenu("&Help")
+        # Populate View Dropdown
+        menu_view.add_command("Toggle Notes Sidebar", "Ctrl+Shift+S", "file", tokens.note_icon, self.action_toggle_sidebar.trigger)
+        menu_view.add_command("Toggle AI Side Panel", "Ctrl+Shift+A", "robot", tokens.text_muted, self.action_toggle_ai.trigger)
+        menu_view.add_command("Pages Panel...", "Ctrl+Shift+P", "file", tokens.text_muted, self.action_pages.trigger)
+        menu_view.add_separator()
+        self._item_dots = menu_view.add_command("Show Desk Dot Grid", "", "grid", None, self.action_dots.toggle, checkable=True, checked=self.action_dots.isChecked())
+        self._item_word_sugg = menu_view.add_command("Word Suggestions While Typing", "", "pen", None, self.action_word_suggestions.toggle, checkable=True, checked=self.action_word_suggestions.isChecked())
+        menu_view.add_command("Toggle Dark / Light Theme", "", "sun" if theme == "dark" else "moon", tokens.warning, self.action_theme.trigger)
+        menu_view.add_separator()
+        menu_view.add_command("Zoom In", "Ctrl+=", "zoom_in", tokens.accent, self.action_zoom_in.trigger)
+        menu_view.add_command("Zoom Out", "Ctrl+-", "zoom_out", tokens.accent, self.action_zoom_out.trigger)
+        menu_view.add_command("Reset Zoom (100%)", "Ctrl+0", "magnifying_glass", tokens.text_muted, self.action_zoom_reset.trigger)
+        menu_view.add_command("Fit to Width", "Ctrl+Alt+W", "arrows_left_right", tokens.text_muted, self.action_fit_width.trigger)
+        menu_view.add_command("Fit to Page", "Ctrl+Alt+P", "file", tokens.text_muted, self.action_fit_page.trigger)
+
+        # Help Actions
         self.action_about = QAction("&About SkyNotes", self)
         self.action_about.triggered.connect(self._show_about_dialog)
-        menu_help.addAction(self.action_about)
+        self.addAction(self.action_about)
 
         self.action_github = QAction("Neuraon on &GitHub...", self)
         self.action_github.triggered.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/neuraon")))
-        menu_help.addAction(self.action_github)
+        self.addAction(self.action_github)
+
+        # Populate Help Dropdown
+        menu_help.add_command("About SkyNotes", "", "info", tokens.info, self.action_about.trigger)
+        menu_help.add_command("Neuraon on GitHub...", "", "code", tokens.text_muted, self.action_github.trigger)
+
+        # Alt shortcuts for top menubar (Alt+F, Alt+E, Alt+S, Alt+A, Alt+V, Alt+H)
+        btn_map = [
+            ("Alt+F", self.desktop_menu_bar.buttons[0]),
+            ("Alt+E", self.desktop_menu_bar.buttons[1]),
+            ("Alt+S", self.desktop_menu_bar.buttons[2]),
+            ("Alt+A", self.desktop_menu_bar.buttons[3]),
+            ("Alt+V", self.desktop_menu_bar.buttons[4]),
+            ("Alt+H", self.desktop_menu_bar.buttons[5]),
+        ]
+        for key, btn in btn_map:
+            sc = QShortcut(QKeySequence(key), self)
+            sc.activated.connect(btn.toggle_menu)
 
         self._apply_menu_icons(theme)
 
@@ -425,6 +487,8 @@ class MainWindow(QMainWindow):
     def _apply_theme(self):
         theme = config.get("theme", "dark")
         self.setStyleSheet(get_stylesheet(theme))
+        if hasattr(self, "desktop_menu_bar") and hasattr(self.desktop_menu_bar, "apply_theme"):
+            self.desktop_menu_bar.apply_theme(theme)
         if hasattr(self, "editor") and hasattr(self.editor, "set_theme"):
             self.editor.set_theme(theme)
         if hasattr(self, "ribbon") and hasattr(self.ribbon, "apply_theme"):
@@ -442,6 +506,8 @@ class MainWindow(QMainWindow):
         self._apply_theme()
 
     def _toggle_canvas_dots(self, checked: bool):
+        if hasattr(self, "_item_dots"):
+            self._item_dots.set_checked(checked)
         if hasattr(self, "editor"):
             if hasattr(self.editor, "set_show_dots"):
                 self.editor.set_show_dots(checked)
@@ -449,6 +515,8 @@ class MainWindow(QMainWindow):
                 self.editor.canvas_view.set_show_dots(checked)
 
     def _toggle_word_suggestions(self, checked: bool):
+        if hasattr(self, "_item_word_sugg"):
+            self._item_word_sugg.set_checked(checked)
         config.set("word_suggestions", bool(checked))
         if hasattr(self, "editor") and hasattr(self.editor, "text_edit"):
             self.editor.text_edit.set_word_suggestions_enabled(checked)
