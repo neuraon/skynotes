@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QFileDialog, QProgressBar, QMessageBox, QFrame,
     QApplication, QWidget, QStackedWidget, QScrollArea, QToolTip,
-    QGraphicsDropShadowEffect
+    QGraphicsDropShadowEffect, QSizePolicy
 )
 from PyQt6.QtCore import Qt, QSize, pyqtSignal, QThread, QTimer
 from PyQt6.QtGui import QIcon, QColor
@@ -371,8 +371,8 @@ class ModelDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Model Settings")
-        self.setMinimumSize(480, 360)
-        self.resize(520, 435)
+        self.setMinimumSize(520, 420)
+        self.resize(560, 530)
         self.load_worker = None
         self.pip_worker = None
         self.download_worker = None
@@ -397,15 +397,15 @@ class ModelDialog(QDialog):
         """)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 14, 18, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(22, 20, 22, 16)
+        layout.setSpacing(14)
 
-        # 1. Header (Title + Subtitle with compact 4px spacing)
+        # 1. Header (Title + Subtitle with 6px spacing)
         header_layout = QVBoxLayout()
-        header_layout.setSpacing(4)
+        header_layout.setSpacing(6)
 
         lbl_title = QLabel("Model Settings")
-        lbl_title.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {tokens.text_primary}; background: transparent; border: none;")
+        lbl_title.setStyleSheet(f"font-size: 17px; font-weight: 700; color: {tokens.text_primary}; background: transparent; border: none;")
         header_layout.addWidget(lbl_title)
 
         lbl_desc = QLabel("Choose a recommended model or use a GGUF file from your computer.")
@@ -415,10 +415,10 @@ class ModelDialog(QDialog):
 
         layout.addLayout(header_layout)
 
-        # 2. Segmented Control directly below subtitle (8px gap)
+        # 2. Segmented Control directly below subtitle
         self.segmented_frame = QFrame()
         self.segmented_frame.setObjectName("modeSegmentedFrame")
-        self.segmented_frame.setFixedHeight(30)
+        self.segmented_frame.setFixedHeight(32)
         self.segmented_frame.setStyleSheet(f"""
             QFrame#modeSegmentedFrame {{
                 background-color: {tokens.bg_input};
@@ -434,7 +434,7 @@ class ModelDialog(QDialog):
         self.btn_advanced_mode = QPushButton("Advanced")
         for btn in (self.btn_recommended_mode, self.btn_advanced_mode):
             btn.setCheckable(True)
-            btn.setFixedHeight(24)
+            btn.setFixedHeight(26)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.btn_recommended_mode.clicked.connect(lambda: self._set_mode(0))
@@ -443,7 +443,7 @@ class ModelDialog(QDialog):
         seg_layout.addWidget(self.btn_advanced_mode)
         layout.addWidget(self.segmented_frame)
 
-        # 3. Stacked widget inside scroll area
+        # 3. Stacked widget for tabs
         self.mode_stack = QStackedWidget()
 
         # ==========================================
@@ -451,10 +451,10 @@ class ModelDialog(QDialog):
         # ==========================================
         recommended_page = QWidget()
         rec_page_layout = QVBoxLayout(recommended_page)
-        rec_page_layout.setContentsMargins(2, 2, 2, 2)
+        rec_page_layout.setContentsMargins(0, 0, 0, 0)
         rec_page_layout.setSpacing(0)
 
-        # Compact parent section card with subtle border + soft shadow
+        # Recommended parent card with subtle border + soft shadow
         self.rec_parent_card = QFrame()
         self.rec_parent_card.setObjectName("recommendedParentCard")
         self.rec_parent_card.setStyleSheet(f"""
@@ -472,12 +472,12 @@ class ModelDialog(QDialog):
         self.rec_parent_card.setGraphicsEffect(rec_shadow)
 
         parent_card_layout = QVBoxLayout(self.rec_parent_card)
-        parent_card_layout.setContentsMargins(12, 8, 12, 8)
-        parent_card_layout.setSpacing(6)
+        parent_card_layout.setContentsMargins(16, 14, 16, 14)
+        parent_card_layout.setSpacing(12)
 
         # Section Header
         sec_header = QVBoxLayout()
-        sec_header.setSpacing(1)
+        sec_header.setSpacing(4)
         lbl_sec_title = QLabel("Recommended Models")
         lbl_sec_title.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {tokens.text_primary}; background: transparent; border: none;")
         sec_header.addWidget(lbl_sec_title)
@@ -487,7 +487,43 @@ class ModelDialog(QDialog):
         sec_header.addWidget(lbl_sec_desc)
         parent_card_layout.addLayout(sec_header)
 
-        # Model cards stacked closely inside the parent section
+        # Scrollable Model Cards List Area (Vertical scrolling ONLY when constrained)
+        self.cards_scroll = QScrollArea()
+        self.cards_scroll.setObjectName("cardsScrollArea")
+        self.cards_scroll.setWidgetResizable(True)
+        self.cards_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.cards_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.cards_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.cards_scroll.setStyleSheet("""
+            QScrollArea { background: transparent; border: none; }
+            QScrollBar:vertical {
+                width: 6px;
+                background: transparent;
+                margin: 0px;
+            }
+            QScrollBar::handle:vertical {
+                background: rgba(255, 255, 255, 0.15);
+                border-radius: 3px;
+                min-height: 20px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: rgba(255, 255, 255, 0.25);
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+                background: none;
+                border: none;
+                height: 0px;
+            }
+        """)
+        self.cards_scroll.viewport().setStyleSheet("background: transparent;")
+
+        cards_container = QWidget()
+        cards_container.setStyleSheet("background: transparent;")
+        cards_layout = QVBoxLayout(cards_container)
+        cards_layout.setContentsMargins(0, 0, 0, 0)
+        cards_layout.setSpacing(10)  # Card spacing: 8-10px
+
         for index, model in enumerate(RECOMMENDED_MODELS):
             card = QFrame()
             card.setObjectName("modelCard")
@@ -495,14 +531,15 @@ class ModelDialog(QDialog):
                 QFrame#modelCard {{
                     background-color: {tokens.bg_input};
                     border: 1px solid {tokens.border_medium};
-                    border-radius: 7px;
+                    border-radius: 8px;
                 }}
                 QFrame#modelCard:hover {{
                     border-color: {tokens.border_focus};
                     background-color: {tokens.bg_surface_hover};
                 }}
             """)
-            card.setFixedHeight(68)
+            card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+            card.setMinimumHeight(70)
 
             # Lighter subtle shadow for cards
             card_shadow = QGraphicsDropShadowEffect(card)
@@ -513,16 +550,16 @@ class ModelDialog(QDialog):
             card.setGraphicsEffect(card_shadow)
 
             card_layout = QHBoxLayout(card)
-            card_layout.setContentsMargins(12, 6, 12, 6)
-            card_layout.setSpacing(10)
+            card_layout.setContentsMargins(16, 12, 16, 12)  # Card internal padding: 14-16px
+            card_layout.setSpacing(16)
 
             # Left side: model name, badge, description, progress
             info_layout = QVBoxLayout()
-            info_layout.setSpacing(2)
+            info_layout.setSpacing(4)
             info_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
             title_row = QHBoxLayout()
-            title_row.setSpacing(6)
+            title_row.setSpacing(8)
             lbl_name = QLabel(model["name"])
             lbl_name.setStyleSheet(f"font-weight: 600; font-size: 13px; color: {tokens.text_primary}; border: none; background: transparent;")
             title_row.addWidget(lbl_name)
@@ -544,6 +581,7 @@ class ModelDialog(QDialog):
             info_layout.addLayout(title_row)
 
             lbl_meta = QLabel(f"{model['description']}  ·  {model['size']}")
+            lbl_meta.setWordWrap(True)
             lbl_meta.setStyleSheet(f"color: {tokens.text_muted}; font-size: 11px; border: none; background: transparent;")
             info_layout.addWidget(lbl_meta)
 
@@ -574,16 +612,11 @@ class ModelDialog(QDialog):
 
             card_layout.addLayout(info_layout, 1)
 
-            # Right side: Download button
-            btn_layout = QVBoxLayout()
-            btn_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-
+            # Right side: Download button (Fixed dimensions, aligned to right column)
             download = QPushButton("Download")
             download.setObjectName("primaryButton")
             download.setIcon(get_fa_icon("arrow_down", theme, 12, custom_color=tokens.action_primary_text))
             download.setIconSize(QSize(12, 12))
-            download.setFixedHeight(28)
-            download.setFixedWidth(92)
             download.setCursor(Qt.CursorShape.PointingHandCursor)
             download.setStyleSheet(f"""
                 QPushButton#primaryButton {{
@@ -594,6 +627,11 @@ class ModelDialog(QDialog):
                     font-size: 11px;
                     font-weight: 600;
                     padding: 0 8px;
+                    min-width: 110px;
+                    max-width: 110px;
+                    min-height: 30px;
+                    max-height: 30px;
+                    text-align: center;
                 }}
                 QPushButton#primaryButton:hover {{
                     background-color: {tokens.action_primary_hover};
@@ -608,15 +646,18 @@ class ModelDialog(QDialog):
                 }}
             """)
             download.clicked.connect(lambda checked=False, model_id=model["id"]: self._on_recommended_download(model_id))
-            btn_layout.addWidget(download)
-            card_layout.addLayout(btn_layout)
+            card_layout.addWidget(download, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-            parent_card_layout.addWidget(card)
+            cards_layout.addWidget(card)
             self.recommended_cards[model["id"]] = {
                 "model": model, "button": download, "progress": progress, "status": status,
             }
 
-        rec_page_layout.addWidget(self.rec_parent_card)
+        cards_layout.addStretch()
+        self.cards_scroll.setWidget(cards_container)
+        parent_card_layout.addWidget(self.cards_scroll, 1)
+
+        rec_page_layout.addWidget(self.rec_parent_card, 1)
         self.mode_stack.addWidget(recommended_page)
 
         # ==========================================
@@ -624,8 +665,23 @@ class ModelDialog(QDialog):
         # ==========================================
         advanced_page = QWidget()
         adv_page_layout = QVBoxLayout(advanced_page)
-        adv_page_layout.setContentsMargins(2, 2, 2, 2)
-        adv_page_layout.setSpacing(8)
+        adv_page_layout.setContentsMargins(0, 0, 0, 0)
+        adv_page_layout.setSpacing(12)
+
+        # Advanced Scroll Area
+        adv_scroll = QScrollArea()
+        adv_scroll.setObjectName("advScrollArea")
+        adv_scroll.setWidgetResizable(True)
+        adv_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        adv_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        adv_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        adv_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        adv_scroll.viewport().setStyleSheet("background: transparent;")
+
+        adv_container = QWidget()
+        adv_container_layout = QVBoxLayout(adv_container)
+        adv_container_layout.setContentsMargins(0, 0, 0, 0)
+        adv_container_layout.setSpacing(12)
 
         # Advanced Parent Card
         self.adv_parent_card = QFrame()
@@ -645,11 +701,11 @@ class ModelDialog(QDialog):
         self.adv_parent_card.setGraphicsEffect(adv_shadow)
 
         adv_card_layout = QVBoxLayout(self.adv_parent_card)
-        adv_card_layout.setContentsMargins(14, 12, 14, 12)
-        adv_card_layout.setSpacing(10)
+        adv_card_layout.setContentsMargins(16, 14, 16, 14)
+        adv_card_layout.setSpacing(12)
 
         adv_header = QVBoxLayout()
-        adv_header.setSpacing(2)
+        adv_header.setSpacing(4)
         lbl_adv_title = QLabel("Use your own model")
         lbl_adv_title.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {tokens.text_primary}; background: transparent; border: none;")
         adv_header.addWidget(lbl_adv_title)
@@ -702,7 +758,7 @@ class ModelDialog(QDialog):
             }}
         """)
         sel_layout = QHBoxLayout(self.selected_file_card)
-        sel_layout.setContentsMargins(10, 8, 10, 8)
+        sel_layout.setContentsMargins(12, 10, 12, 10)
         sel_layout.setSpacing(10)
 
         lbl_file_icon = QLabel()
@@ -724,7 +780,7 @@ class ModelDialog(QDialog):
         sel_layout.addLayout(file_info, 1)
         adv_card_layout.addWidget(self.selected_file_card)
 
-        adv_page_layout.addWidget(self.adv_parent_card)
+        adv_container_layout.addWidget(self.adv_parent_card)
 
         # Runtime dependency recovery card in Advanced tab
         self.warn_card = QFrame()
@@ -835,45 +891,18 @@ class ModelDialog(QDialog):
         warn_layout.addLayout(btn_warn_row)
 
         if not LLAMA_CPP_AVAILABLE:
-            adv_page_layout.addWidget(self.warn_card)
+            adv_container_layout.addWidget(self.warn_card)
         else:
             self.warn_card.hide()
 
-        adv_page_layout.addStretch()
+        adv_container_layout.addStretch()
+        adv_scroll.setWidget(adv_container)
+        adv_page_layout.addWidget(adv_scroll, 1)
+
         self.mode_stack.addWidget(advanced_page)
 
-        # Scroll area for mode stack
-        self.mode_scroll = QScrollArea()
-        self.mode_scroll.setObjectName("modelSettingsScrollArea")
-        self.mode_scroll.setWidgetResizable(True)
-        self.mode_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.mode_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.mode_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.mode_scroll.setStyleSheet("""
-            QScrollArea { background: transparent; border: none; }
-            QScrollBar:vertical {
-                width: 6px;
-                background: transparent;
-                margin: 0px;
-            }
-            QScrollBar::handle:vertical {
-                background: rgba(255, 255, 255, 0.15);
-                border-radius: 3px;
-                min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background: rgba(255, 255, 255, 0.25);
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background: none;
-                border: none;
-                height: 0px;
-            }
-        """)
-        self.mode_scroll.viewport().setStyleSheet("background: transparent;")
-        self.mode_scroll.setWidget(self.mode_stack)
-        layout.addWidget(self.mode_scroll, 1)
+        # Place mode_stack into main dialog layout with stretch factor 1
+        layout.addWidget(self.mode_stack, 1)
 
         # State / progress bar tracking widgets
         self.txt_model_path = QLineEdit(config.get("last_model_path", ""), self)
@@ -887,7 +916,17 @@ class ModelDialog(QDialog):
         self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_status.hide()
 
-        # 4. Bottom Close action (bottom-right, visually secondary, no big empty space)
+        # 4. Dedicated Bottom Action Area (Separated by a 1px subtle divider)
+        bottom_container = QWidget()
+        bottom_layout = QVBoxLayout(bottom_container)
+        bottom_layout.setContentsMargins(0, 4, 0, 0)
+        bottom_layout.setSpacing(12)
+
+        sep_bottom = QFrame()
+        sep_bottom.setFixedHeight(1)
+        sep_bottom.setStyleSheet(f"background-color: {tokens.border_medium}; border: none;")
+        bottom_layout.addWidget(sep_bottom)
+
         bottom_row = QHBoxLayout()
         bottom_row.setContentsMargins(0, 0, 0, 0)
         bottom_row.addStretch()
@@ -896,7 +935,7 @@ class ModelDialog(QDialog):
         self.btn_cancel.setObjectName("secondaryButton")
         self.btn_cancel.setIcon(get_fa_icon("xmark", theme, 11, custom_color=tokens.text_secondary))
         self.btn_cancel.setIconSize(QSize(11, 11))
-        self.btn_cancel.setFixedHeight(28)
+        self.btn_cancel.setFixedSize(88, 30)
         self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_cancel.setStyleSheet(f"""
             QPushButton#secondaryButton {{
@@ -919,7 +958,9 @@ class ModelDialog(QDialog):
         """)
         self.btn_cancel.clicked.connect(self.reject)
         bottom_row.addWidget(self.btn_cancel)
-        layout.addLayout(bottom_row)
+        bottom_layout.addLayout(bottom_row)
+
+        layout.addWidget(bottom_container)
 
         self._set_mode(0)
         self._update_selected_file_display()
@@ -985,19 +1026,27 @@ class ModelDialog(QDialog):
         if self.current_model_id in self.recommended_cards:
             button = self.recommended_cards[self.current_model_id]["button"]
             button.setEnabled(not active and not loading)
+            theme = config.get("theme", "dark")
+            tokens = get_tokens(theme)
             if self.flow_state == ModelFlowState.DOWNLOADING:
                 button.setText("Downloading…")
+                button.setIcon(get_fa_icon("arrow_down", theme, 12, custom_color=tokens.action_primary_text))
             elif self.flow_state == ModelFlowState.INSTALLING:
                 button.setText("Installing…")
+                button.setIcon(get_fa_icon("gear", theme, 12, custom_color=tokens.action_primary_text))
             elif self.flow_state == ModelFlowState.VERIFYING:
                 button.setText("Verifying…")
+                button.setIcon(get_fa_icon("check", theme, 12, custom_color=tokens.action_primary_text))
             elif self.flow_state == ModelFlowState.READY:
                 button.setText("Ready")
+                button.setIcon(get_fa_icon("check", theme, 12, custom_color=tokens.action_primary_text))
             elif self.flow_state in {ModelFlowState.INSTALL_ERROR, ModelFlowState.RUNTIME_ERROR,
                                      ModelFlowState.VALIDATION_ERROR, ModelFlowState.DOWNLOAD_ERROR}:
                 button.setText("Retry")
+                button.setIcon(get_fa_icon("arrow_rotate_right", theme, 12, custom_color=tokens.action_primary_text))
             else:
                 button.setText("Download")
+                button.setIcon(get_fa_icon("arrow_down", theme, 12, custom_color=tokens.action_primary_text))
         self.btn_load.setEnabled(not active and not loading)
 
     def _on_recommended_download(self, model_id):
