@@ -143,7 +143,7 @@ class DesktopMenuItem(QFrame):
         self.setStyleSheet(f"""
             QFrame#desktopMenuItem {{
                 background-color: {bg};
-                border-radius: 5px;
+                border-radius: 3px;
                 border: none;
             }}
         """)
@@ -202,7 +202,7 @@ class DesktopMenuSeparator(QFrame):
 class DesktopDropdownMenu(QFrame):
     """
     Professional desktop application dropdown menu:
-    - 6px border radius
+    - 4px border radius
     - 1px border
     - Soft elevation shadow: 0 8px 24px rgba(0,0,0,0.28)
     - Content-aware width
@@ -244,7 +244,7 @@ class DesktopDropdownMenu(QFrame):
             QFrame#desktopDropdownMenu {{
                 background-color: {tokens.bg_surface_elevated};
                 border: 1px solid {tokens.border_medium};
-                border-radius: 6px;
+                border-radius: 4px;
             }}
         """)
         for item in self.items:
