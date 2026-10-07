@@ -14,14 +14,18 @@ numpy>=1.20.0
 # 3. Optional: Offline Voice Feedback (Windows SAPI5)
 pyttsx3>=2.90
 
-# 4. In-App Research Browser, Reader Mode & 1-Click WordPress Publishing
+# 4. On-demand public web search and bounded source extraction
 requests>=2.31.0
 beautifulsoup4>=4.12.0
+ddgs>=9.0.0
 
-# 5. Fast 1-Billion Word Predictive Engine & Autocomplete (Sub-millisecond latency)
+# 5. Chromium-powered in-app source reader
+PyQt6-WebEngine>=6.5.0
+
+# 6. Fast 1-Billion Word Predictive Engine & Autocomplete (Sub-millisecond latency)
 symspellpy>=6.7.7
 
-# 6. 100% Offline Local GGUF AI Engine
+# 7. 100% Offline Local GGUF AI Engine
 # Note: For Python 3.10 - 3.13, pre-built wheels can be installed:
 #   pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
 #   (or with CUDA GPU: https://abetlen.github.io/llama-cpp-python/whl/cu121)

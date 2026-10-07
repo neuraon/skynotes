@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QIcon
 from app.ui.main_window import MainWindow
 
@@ -21,6 +21,10 @@ def main():
         icon_path = icon_path.with_suffix(".png")
     app.setWindowIcon(QIcon(str(icon_path)))
 
+    # Add a per-user Open With entry when possible; existing file defaults are preserved.
+    from app.core.file_association import register_nt_file_association
+    register_nt_file_association()
+
     # Load any local custom fonts into the application font database
     from app.ui.font_text_widget import load_local_fonts
     load_local_fonts()
@@ -29,6 +33,11 @@ def main():
     window.show()
     window.raise_()
     window.activateWindow()
+
+    # Windows may launch Skynotes with a document path after .nt association.
+    document_path = next((arg for arg in sys.argv[1:] if arg.lower().endswith(".nt")), None)
+    if document_path:
+        QTimer.singleShot(0, lambda path=document_path: window._open_nt_file(path))
 
     sys.exit(app.exec())
 

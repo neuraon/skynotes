@@ -17,6 +17,7 @@ ALLOWED_TAGS = {
     "a", "b", "strong", "i", "em", "u", "s", "strike", "del",
     "sub", "sup", "br", "hr", "p", "div", "span", "ul", "ol", "li",
     "blockquote", "pre", "code", "h1", "h2", "h3", "h4", "h5", "h6",
+    "table", "thead", "tbody", "tfoot", "tr", "td", "th", "colgroup", "col",
 }
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 DROP_CONTENT_TAGS = {"script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript"}
@@ -176,6 +177,28 @@ class _RichTextSanitizer(HTMLParser):
                 rendered.append(f'value="{value}"')
             if attributes.get("class") in {"checked", "unchecked"}:
                 rendered.append(f'class="{attributes["class"]}"')
+        elif tag in {"table", "thead", "tbody", "tfoot", "tr", "td", "th", "colgroup", "col"}:
+            for name in ("colspan", "rowspan"):
+                value = attributes.get(name, "")
+                if re.fullmatch(r"[1-9]\d{0,2}", value) and int(value) <= 100:
+                    rendered.append(f'{name}="{value}"')
+            for name in ("width", "height"):
+                value = attributes.get(name, "").strip()
+                if re.fullmatch(r"\d{1,4}(?:px|%)?", value, re.I) and int(re.match(r"\d+", value).group()) <= 2000:
+                    rendered.append(f'{name}="{escape(value, quote=True)}"')
+            align = attributes.get("align", "").lower()
+            if align in {"left", "center", "right", "justify"}:
+                rendered.append(f'align="{align}"')
+            valign = attributes.get("valign", "").lower()
+            if valign in {"top", "middle", "bottom", "baseline"}:
+                rendered.append(f'valign="{valign}"')
+            bgcolor = attributes.get("bgcolor", "")
+            if bgcolor and QColor(bgcolor).isValid():
+                rendered.append(f'bgcolor="{escape(bgcolor, quote=True)}"')
+            for name in ("border", "cellpadding", "cellspacing"):
+                value = attributes.get(name, "")
+                if re.fullmatch(r"\d{1,3}", value) and int(value) <= 100:
+                    rendered.append(f'{name}="{value}"')
         style = _safe_style(attributes.get("style", ""))
         if style:
             rendered.append(f'style="{escape(style, quote=True)}"')

@@ -45,11 +45,17 @@ class StorageManager:
                     title TEXT NOT NULL,
                     content_html TEXT NOT NULL DEFAULT '',
                     content_plain TEXT NOT NULL DEFAULT '',
+                    source_path TEXT NULL,
                     is_pinned INTEGER NOT NULL DEFAULT 0,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
             """)
+
+            # Native document path is optional and remains local workspace metadata.
+            note_columns = {row[1] for row in conn.execute("PRAGMA table_info(notes)")}
+            if "source_path" not in note_columns:
+                conn.execute("ALTER TABLE notes ADD COLUMN source_path TEXT NULL")
 
             # Populate with a welcoming note if completely empty
             cur = conn.cursor()
@@ -254,16 +260,16 @@ class StorageManager:
         return new_folder_id
 
     # --- Note Operations ---
-    def create_note(self, title="Untitled Note", folder_id=None, content_html="", content_plain=""):
+    def create_note(self, title="Untitled Note", folder_id=None, content_html="", content_plain="", source_path=None):
         with self.get_connection() as conn:
             cur = conn.cursor()
             now = _utc_now()
             cur.execute(
                 """
-                INSERT INTO notes (title, folder_id, content_html, content_plain, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO notes (title, folder_id, content_html, content_plain, source_path, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (title, folder_id, content_html, content_plain, now, now)
+                (title, folder_id, content_html, content_plain, source_path, now, now)
             )
             conn.commit()
             return cur.lastrowid
@@ -308,7 +314,17 @@ class StorageManager:
             row = cur.fetchone()
             return dict(row) if row else None
 
-    def update_note(self, note_id, title=None, content_html=None, content_plain=None, is_pinned=None, folder_id=_UNSET):
+    def get_note_by_source_path(self, source_path):
+        if not source_path:
+            return None
+        source_path = str(Path(source_path).resolve())
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM notes WHERE source_path = ? COLLATE NOCASE", (source_path,))
+            row = cur.fetchone()
+            return dict(row) if row else None
+
+    def update_note(self, note_id, title=None, content_html=None, content_plain=None, is_pinned=None, folder_id=_UNSET, source_path=_UNSET):
         with self.get_connection() as conn:
             cur = conn.cursor()
             fields = []
@@ -329,6 +345,9 @@ class StorageManager:
             if folder_id is not _UNSET:
                 fields.append("folder_id = ?")
                 params.append(folder_id)
+            if source_path is not _UNSET:
+                fields.append("source_path = ?")
+                params.append(str(Path(source_path).resolve()) if source_path else None)
 
             if not fields:
                 return

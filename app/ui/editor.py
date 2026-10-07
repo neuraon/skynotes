@@ -1423,7 +1423,7 @@ class DocumentEditor(QWidget):
                 joins_split = bool(fmt.property(AUTO_PAGE_BREAK_SPLIT_PROPERTY))
                 policy = fmt.pageBreakPolicy()
                 policy = QTextFormat.PageBreakFlag(
-                    int(policy) & ~int(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                    policy.value & ~QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore.value
                 )
                 fmt.setPageBreakPolicy(policy)
                 original_margin = fmt.property(AUTO_PAGE_BREAK_MARGIN_PROPERTY)
@@ -1807,8 +1807,8 @@ class DocumentEditor(QWidget):
             if fmt.property(AUTO_PAGE_BREAK_PROPERTY):
                 joins_split = bool(fmt.property(AUTO_PAGE_BREAK_SPLIT_PROPERTY))
                 policy = QTextFormat.PageBreakFlag(
-                    int(fmt.pageBreakPolicy()) &
-                    ~int(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
+                    fmt.pageBreakPolicy().value &
+                    ~QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore.value
                 )
                 fmt.setPageBreakPolicy(policy)
                 original_margin = fmt.property(AUTO_PAGE_BREAK_MARGIN_PROPERTY)
