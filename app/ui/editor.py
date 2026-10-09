@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit,
     QLabel, QFrame, QPushButton, QToolButton, QMenu, QSlider, QInputDialog, QWidgetAction
 )
-from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QUrl, QSize, QPoint, QPointF, QRectF
+from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QUrl, QSize, QPoint, QPointF, QRectF, QLineF
 from PyQt6.QtGui import (
     QTextOption, QTextDocument, QKeyEvent, QMouseEvent, QWheelEvent,
     QTextCharFormat, QTextCursor, QTextBlockFormat, QTextFormat,
@@ -865,9 +865,22 @@ class MultiPageCardWidget(QFrame):
         event.ignore()
 
     def _draw_page_border(self, painter: QPainter, rect: QRectF, config: dict):
-        if not config or not config.get("enabled", True) or not config.get("all_sides", True):
+        if not config or not config.get("enabled", True):
             return
-        style = config.get("style", "solid").lower()
+        style = config.get("style", "solid").lower().replace("-", "_")
+        if style == "none":
+            return
+
+        sides = config.get("sides")
+        if isinstance(sides, dict):
+            if not any(sides.values()):
+                return
+        else:
+            all_s = bool(config.get("all_sides", True))
+            if not all_s:
+                return
+            sides = {"top": all_s, "bottom": all_s, "left": all_s, "right": all_s}
+
         color = QColor(config.get("color", "#000000"))
         width = float(config.get("width", 1.5))
 
@@ -875,25 +888,52 @@ class MultiPageCardWidget(QFrame):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
+        pen_style = Qt.PenStyle.SolidLine
         if style == "dotted":
-            pen = QPen(color, width, Qt.PenStyle.DotLine)
-            painter.setPen(pen)
-            painter.drawRect(rect)
+            pen_style = Qt.PenStyle.DotLine
         elif style == "dashed":
-            pen = QPen(color, width, Qt.PenStyle.DashLine)
-            painter.setPen(pen)
-            painter.drawRect(rect)
-        elif style == "double":
+            pen_style = Qt.PenStyle.DashLine
+        elif style == "dash_dot":
+            pen_style = Qt.PenStyle.DashDotLine
+
+        all_enabled = all(sides.values())
+
+        if style == "double":
             pen = QPen(color, 1.0, Qt.PenStyle.SolidLine)
             painter.setPen(pen)
-            painter.drawRect(rect)
-            inner = rect.adjusted(3, 3, -3, -3)
-            if inner.width() > 0 and inner.height() > 0:
-                painter.drawRect(inner)
-        else:  # solid
-            pen = QPen(color, width, Qt.PenStyle.SolidLine)
+            gap = 3.0
+            if all_enabled:
+                painter.drawRect(rect)
+                inner = rect.adjusted(gap, gap, -gap, -gap)
+                if inner.width() > 0 and inner.height() > 0:
+                    painter.drawRect(inner)
+            else:
+                if sides.get("top"):
+                    painter.drawLine(QLineF(rect.left(), rect.top(), rect.right(), rect.top()))
+                    painter.drawLine(QLineF(rect.left(), rect.top() + gap, rect.right(), rect.top() + gap))
+                if sides.get("bottom"):
+                    painter.drawLine(QLineF(rect.left(), rect.bottom(), rect.right(), rect.bottom()))
+                    painter.drawLine(QLineF(rect.left(), rect.bottom() - gap, rect.right(), rect.bottom() - gap))
+                if sides.get("left"):
+                    painter.drawLine(QLineF(rect.left(), rect.top(), rect.left(), rect.bottom()))
+                    painter.drawLine(QLineF(rect.left() + gap, rect.top(), rect.left() + gap, rect.bottom()))
+                if sides.get("right"):
+                    painter.drawLine(QLineF(rect.right(), rect.top(), rect.right(), rect.bottom()))
+                    painter.drawLine(QLineF(rect.right() - gap, rect.top(), rect.right() - gap, rect.bottom()))
+        else:
+            pen = QPen(color, width, pen_style)
             painter.setPen(pen)
-            painter.drawRect(rect)
+            if all_enabled:
+                painter.drawRect(rect)
+            else:
+                if sides.get("top"):
+                    painter.drawLine(QLineF(rect.left(), rect.top(), rect.right(), rect.top()))
+                if sides.get("bottom"):
+                    painter.drawLine(QLineF(rect.left(), rect.bottom(), rect.right(), rect.bottom()))
+                if sides.get("left"):
+                    painter.drawLine(QLineF(rect.left(), rect.top(), rect.left(), rect.bottom()))
+                if sides.get("right"):
+                    painter.drawLine(QLineF(rect.right(), rect.top(), rect.right(), rect.bottom()))
 
         painter.restore()
 
@@ -931,7 +971,20 @@ class MultiPageCardWidget(QFrame):
             painter.drawRect(page_rect)
 
             # 2. Document page border (Page edge default with safe inset, or Text area following margins)
-            if border_cfg and border_cfg.get("enabled", True) and border_cfg.get("all_sides", True):
+            apply_to = border_cfg.get("apply_to", "whole_document") if border_cfg else "whole_document"
+            draw_this_page = (apply_to != "first_page" or i == 0)
+
+            has_border = False
+            if border_cfg and border_cfg.get("enabled", True):
+                b_style = border_cfg.get("style", "solid").lower().replace("-", "_")
+                if b_style != "none":
+                    b_sides = border_cfg.get("sides")
+                    if isinstance(b_sides, dict):
+                        has_border = any(b_sides.values())
+                    else:
+                        has_border = bool(border_cfg.get("all_sides", True))
+
+            if has_border and draw_this_page:
                 pos_mode = border_cfg.get("position", "page_edge")
                 dist_mm = float(border_cfg.get("distance_mm", 10.0 if pos_mode == "page_edge" else 2.0))
 

@@ -955,9 +955,17 @@ class MainWindow(QMainWindow):
             return
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         dialog = QPrintDialog(printer, self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
             border = self.editor.get_page_border()
-            if border and border.get("enabled", True) and border.get("all_sides", True):
+            has_border = False
+            apply_to = "whole_document"
+            if border and border.get("enabled", True):
+                b_style = border.get("style", "solid").lower().replace("-", "_")
+                if b_style != "none":
+                    b_sides = border.get("sides")
+                    has_border = any(b_sides.values()) if isinstance(b_sides, dict) else bool(border.get("all_sides", True))
+                apply_to = border.get("apply_to", "whole_document")
+
+            if has_border:
                 from PyQt6.QtGui import QAbstractTextDocumentLayout
                 res = printer.resolution()
                 paint_rect = printer.pageLayout().paintRectPixels(res)
@@ -970,7 +978,8 @@ class MainWindow(QMainWindow):
                     w = painter.window().width()
                     h = painter.window().height()
                     rect = QRectF(0, 0, w, h)
-                    Exporter._draw_pdf_border(painter, rect, border, res)
+                    if apply_to != "first_page" or page_num == 0:
+                        Exporter._draw_pdf_border(painter, rect, border, res)
                     painter.save()
                     painter.translate(0, -page_num * h)
                     ctx = QAbstractTextDocumentLayout.PaintContext()

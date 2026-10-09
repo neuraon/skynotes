@@ -235,6 +235,138 @@ class PageBorderTests(unittest.TestCase):
         note = storage.get_note(note_id)
         self.assertIsNone(note["page_border"])
 
+    def test_dialog_style_none_and_dash_dot(self):
+        dialog = PageBorderDialog(initial_border=None)
+        # Dash-dot pattern
+        dialog._on_pattern_selected("dash_dot")
+        self.assertEqual(dialog.style, "dash_dot")
+        cfg = dialog.get_border_config()
+        self.assertIsNotNone(cfg)
+        self.assertEqual(cfg["style"], "dash_dot")
+
+        # Selecting None removes the border
+        dialog._on_pattern_selected("none")
+        self.assertEqual(dialog.style, "none")
+        self.assertIsNone(dialog.get_border_config())
+
+    def test_dialog_independent_side_toggles(self):
+        dialog = PageBorderDialog(initial_border=None)
+        self.assertTrue(dialog.chk_all_sides.isChecked())
+        self.assertTrue(dialog.chk_top.isChecked())
+        self.assertTrue(dialog.chk_bottom.isChecked())
+        self.assertTrue(dialog.chk_left.isChecked())
+        self.assertTrue(dialog.chk_right.isChecked())
+
+        # Uncheck left side only
+        dialog.chk_left.setChecked(False)
+        self.assertFalse(dialog.chk_all_sides.isChecked())
+        cfg = dialog.get_border_config()
+        self.assertIsNotNone(cfg)
+        self.assertFalse(cfg["all_sides"])
+        self.assertEqual(cfg["sides"], {"top": True, "bottom": True, "left": False, "right": True})
+
+        # Re-check left side
+        dialog.chk_left.setChecked(True)
+        self.assertTrue(dialog.chk_all_sides.isChecked())
+        cfg = dialog.get_border_config()
+        self.assertTrue(cfg["all_sides"])
+
+        # Uncheck all sides via chk_all_sides
+        dialog.chk_all_sides.setChecked(False)
+        self.assertFalse(dialog.chk_top.isChecked())
+        self.assertFalse(dialog.chk_bottom.isChecked())
+        self.assertFalse(dialog.chk_left.isChecked())
+        self.assertFalse(dialog.chk_right.isChecked())
+        self.assertIsNone(dialog.get_border_config())
+
+    def test_dialog_line_width_and_apply_to(self):
+        dialog = PageBorderDialog(initial_border=None)
+        # Change width to 3 pt (index 4)
+        dialog.combo_width.setCurrentIndex(4)
+        self.assertEqual(dialog.width_val, 3.0)
+
+        # Change apply_to to first page only (index 1)
+        dialog.combo_apply_to.setCurrentIndex(1)
+        self.assertEqual(dialog.apply_to, "first_page")
+
+        cfg = dialog.get_border_config()
+        self.assertIsNotNone(cfg)
+        self.assertEqual(cfg["width"], 3.0)
+        self.assertEqual(cfg["apply_to"], "first_page")
+
+    def test_dialog_cancel_restores_initial_border(self):
+        initial = {
+            "enabled": True,
+            "style": "dotted",
+            "color": "#DC2626",
+            "all_sides": True,
+            "width": 1.5,
+            "apply_to": "whole_document"
+        }
+        dialog = PageBorderDialog(initial_border=initial)
+        reverted = []
+        dialog.preview_changed.connect(lambda c: reverted.append(c))
+
+        # Modify something
+        dialog._on_pattern_selected("dashed")
+        self.assertEqual(reverted[-1]["style"], "dashed")
+
+        # Cancel
+        dialog.reject()
+        self.assertEqual(reverted[-1], initial)
+
+    def test_dialog_reset_restores_sensible_defaults(self):
+        dialog = PageBorderDialog(initial_border=None)
+        dialog._on_pattern_selected("dashed")
+        dialog._set_color("#2563EB")
+        dialog.combo_width.setCurrentIndex(6)  # 6 pt
+        dialog.combo_apply_to.setCurrentIndex(1)  # first_page
+        dialog.chk_top.setChecked(False)
+
+        # Trigger reset
+        dialog._on_reset()
+        self.assertEqual(dialog.style, "solid")
+        self.assertEqual(dialog.color, "#000000")
+        self.assertEqual(dialog.width_val, 1.5)
+        self.assertEqual(dialog.apply_to, "whole_document")
+        self.assertTrue(dialog.all_sides)
+        self.assertTrue(dialog.chk_top.isChecked())
+
+        cfg = dialog.get_border_config()
+        self.assertIsNotNone(cfg)
+        self.assertEqual(cfg["style"], "solid")
+        self.assertEqual(cfg["color"], "#000000")
+        self.assertEqual(cfg["width"], 1.5)
+        self.assertEqual(cfg["apply_to"], "whole_document")
+
+    def test_pdf_export_with_dash_dot_and_first_page_only(self):
+        doc = QTextDocument()
+        doc.setHtml("<h1>Page 1</h1><p style='page-break-after:always;'>Page 1 text</p><h1>Page 2</h1><p>Page 2 text</p>")
+        out_pdf = str(self.root / "dash_dot_first_page.pdf")
+
+        border_cfg = {
+            "enabled": True,
+            "style": "dash_dot",
+            "color": "#1E3A8A",
+            "all_sides": False,
+            "sides": {"top": True, "bottom": True, "left": True, "right": False},
+            "width": 2.25,
+            "apply_to": "first_page",
+            "position": "page_edge",
+            "distance_mm": 10.0
+        }
+        ok = Exporter.export_pdf(
+            doc,
+            out_pdf,
+            page_size_name="A4",
+            margins_mm=(25, 25, 25, 25),
+            border_config=border_cfg
+        )
+        self.assertTrue(ok)
+        self.assertTrue(Path(out_pdf).exists())
+        self.assertGreater(Path(out_pdf).stat().st_size, 1000)
+
 
 if __name__ == "__main__":
     unittest.main()
+

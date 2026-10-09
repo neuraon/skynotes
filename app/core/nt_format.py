@@ -24,7 +24,7 @@ MAX_HTML_BYTES = 64 * 1024 * 1024
 MAX_METADATA_BYTES = 256 * 1024
 MAX_TOTAL_BYTES = MAX_HTML_BYTES + MAX_METADATA_BYTES + 1024 * 1024
 EXPECTED = {"mimetype", "nt/manifest.json", "nt/document.html", "nt/metadata.json"}
-VALID_BORDER_STYLES = {"solid", "dotted", "dashed", "double"}
+VALID_BORDER_STYLES = {"solid", "dotted", "dashed", "double", "dash_dot", "dash-dot", "none"}
 VALID_BORDER_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
 
 
@@ -53,20 +53,42 @@ def _normalize_page_border(border: dict | None) -> dict | None:
     if not isinstance(border, dict):
         raise NTFormatError("The document page border settings are invalid.")
 
-    style = border.get("style", "solid")
-    color = border.get("color", "#000000")
-    enabled = bool(border.get("enabled", True))
-    all_sides = bool(border.get("all_sides", True))
-    width = border.get("width", 1.5)
-
-    if not isinstance(style, str) or style.lower() not in VALID_BORDER_STYLES:
+    raw_style = border.get("style", "solid")
+    if not isinstance(raw_style, str) or raw_style.lower() not in VALID_BORDER_STYLES:
         raise NTFormatError("The document page border settings are invalid.")
+    style = raw_style.lower().replace("-", "_")
+
+    color = border.get("color", "#000000")
     if not isinstance(color, str) or not VALID_BORDER_COLOR_RE.fullmatch(color.strip()):
         raise NTFormatError("The document page border settings are invalid.")
-    if type(enabled) is not bool or type(all_sides) is not bool:
-        raise NTFormatError("The document page border settings are invalid.")
+
+    width = border.get("width", 1.5)
     if type(width) not in {int, float} or not math.isfinite(float(width)) or float(width) <= 0:
         raise NTFormatError("The document page border settings are invalid.")
+
+    apply_to = border.get("apply_to", "whole_document")
+    if not isinstance(apply_to, str) or apply_to.lower() not in {"whole_document", "first_page"}:
+        apply_to = "whole_document"
+    else:
+        apply_to = apply_to.lower()
+
+    raw_sides = border.get("sides")
+    if isinstance(raw_sides, dict):
+        sides = {
+            "top": bool(raw_sides.get("top", True)),
+            "bottom": bool(raw_sides.get("bottom", True)),
+            "left": bool(raw_sides.get("left", True)),
+            "right": bool(raw_sides.get("right", True)),
+        }
+    else:
+        all_s = bool(border.get("all_sides", True))
+        sides = {"top": all_s, "bottom": all_s, "left": all_s, "right": all_s}
+
+    all_sides = all(sides.values())
+    any_sides = any(sides.values())
+    enabled = bool(border.get("enabled", True))
+    if style == "none" or not any_sides:
+        enabled = False
 
     position = border.get("position", "page_edge")
     if not isinstance(position, str) or position.lower() not in {"page_edge", "text_area"}:
@@ -78,10 +100,12 @@ def _normalize_page_border(border: dict | None) -> dict | None:
 
     return {
         "enabled": enabled,
-        "style": style.lower(),
-        "color": color,
+        "style": style,
+        "color": color.strip(),
         "all_sides": all_sides,
+        "sides": sides,
         "width": float(width),
+        "apply_to": apply_to,
         "position": position.lower(),
         "distance_mm": float(distance_mm),
     }
