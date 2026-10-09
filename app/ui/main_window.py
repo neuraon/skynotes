@@ -955,6 +955,7 @@ class MainWindow(QMainWindow):
             return
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         dialog = QPrintDialog(printer, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
             border = self.editor.get_page_border()
             has_border = False
             apply_to = "whole_document"
