@@ -84,9 +84,11 @@ class MainWindow(QMainWindow):
 
         # 2. Word-like Ribbon Bar
         self.ribbon = RibbonBar(self.editor.text_edit, self)
+        self.ribbon.attach_page_settings_control(self.editor)
         self.ribbon.page_size_changed.connect(self.editor.set_page_size)
-        self.ribbon.pages_requested.connect(lambda: self.editor.show_pages_panel(self.ribbon.btn_pages))
+        self.ribbon.pages_requested.connect(lambda: self.editor.show_pages_panel(self.editor.btn_page_settings))
         self.ribbon.margins_changed.connect(self.editor.set_margins)
+        self.ribbon.page_border_requested.connect(self._open_page_border_dialog)
         self.ribbon.zoom_changed.connect(self.editor.set_zoom)
         self.ribbon.fit_width_requested.connect(self.editor.fit_to_width)
         self.ribbon.fit_page_requested.connect(self.editor.fit_to_page)
@@ -139,7 +141,10 @@ class MainWindow(QMainWindow):
         # 6. Status Bar
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
-        self.status_bar.showMessage("Ready | Local AI · Web search on demand")
+        self.editor.main_layout.removeWidget(self.editor.info_bar)
+        self.status_bar.addWidget(self.editor.info_bar, 1)
+        self.status_bar.setSizeGripEnabled(False)
+        self.status_bar.showMessage("Ready | Local AI · Web search on demand", 2200)
 
     def _open_ai_source(self, url: str):
         from app.ai.web_search import _public_http_url
@@ -275,10 +280,6 @@ class MainWindow(QMainWindow):
         self.action_ai_suggest.triggered.connect(lambda: self._trigger_ai_panel_task("suggest_edits"))
         self.addAction(self.action_ai_suggest)
 
-        self.action_ai_code = QAction("Generate / Explain &Code", self)
-        self.action_ai_code.triggered.connect(lambda: self._trigger_ai_panel_task("code"))
-        self.addAction(self.action_ai_code)
-
         self.action_ai_polish = QAction("&Polish & Fix Grammar", self)
         self.action_ai_polish.triggered.connect(lambda: self._trigger_ai_panel_task("polish"))
         self.addAction(self.action_ai_polish)
@@ -297,7 +298,6 @@ class MainWindow(QMainWindow):
         menu_edit.add_command("Select All", "Ctrl+A", "grid", tokens.text_muted, self.action_select_all.trigger)
         menu_edit.add_separator()
         menu_edit.add_command("Suggest Edits for Document", "", "sparkles", tokens.accent, self.action_ai_suggest.trigger)
-        menu_edit.add_command("Generate / Explain Code", "", "code", tokens.accent, self.action_ai_code.trigger)
         menu_edit.add_command("Polish & Fix Grammar", "", "pen", tokens.accent, self.action_ai_polish.trigger)
         menu_edit.add_command("Summarize in AI Panel", "", "align_left", tokens.accent, self.action_ai_summarize.trigger)
 
@@ -311,9 +311,15 @@ class MainWindow(QMainWindow):
         self.action_ai_settings.triggered.connect(self._open_ai_settings_dialog)
         self.addAction(self.action_ai_settings)
 
+        self.action_page_border = QAction("Page &Border...", self)
+        self.action_page_border.triggered.connect(self._open_page_border_dialog)
+        self.addAction(self.action_page_border)
+
         # Populate Settings Dropdown
         menu_settings.add_command("Model Settings...", "Ctrl+M", "gear", tokens.accent, self.action_model.trigger)
         menu_settings.add_command("AI Writing Settings...", "", "sparkles", tokens.accent, self.action_ai_settings.trigger)
+        menu_settings.add_separator()
+        menu_settings.add_command("Page Border...", "", "square", tokens.accent, self.action_page_border.trigger)
 
         # AI Intelligence Actions
         self.action_copilot = QAction("&AI Assistant (Ctrl+K)...", self)
@@ -325,10 +331,6 @@ class MainWindow(QMainWindow):
         self.action_ai_suggest_main.triggered.connect(lambda: self._trigger_ai_panel_task("suggest_edits"))
         self.addAction(self.action_ai_suggest_main)
 
-        self.action_ai_code_main = QAction("Generate / Explain &Code", self)
-        self.action_ai_code_main.triggered.connect(lambda: self._trigger_ai_panel_task("code"))
-        self.addAction(self.action_ai_code_main)
-
         self.action_toggle_ai = QAction("Toggle &AI Side Panel", self)
         self.action_toggle_ai.setShortcut(QKeySequence("Ctrl+Shift+A"))
         self.action_toggle_ai.triggered.connect(self._toggle_ai_panel)
@@ -337,7 +339,6 @@ class MainWindow(QMainWindow):
         # Populate AI Intelligence Dropdown (Exact Section 14 Redesign)
         menu_ai.add_command("AI Assistant (Ctrl+K)...", "Ctrl+K", "sparkles", tokens.accent, self.action_copilot.trigger)
         menu_ai.add_command("Suggest Edits to Document", "", "pen", tokens.accent, self.action_ai_suggest_main.trigger)
-        menu_ai.add_command("Generate / Explain Code", "", "code", tokens.accent, self.action_ai_code_main.trigger)
         menu_ai.add_separator()
         menu_ai.add_command("Toggle AI Side Panel", "Ctrl+Shift+A", "robot", tokens.text_muted, self.action_toggle_ai.trigger)
 
@@ -349,7 +350,7 @@ class MainWindow(QMainWindow):
 
         self.action_pages = QAction("&Pages Panel...", self)
         self.action_pages.setShortcut(QKeySequence("Ctrl+Shift+P"))
-        self.action_pages.triggered.connect(lambda: self.editor.show_pages_panel(self.ribbon.btn_pages))
+        self.action_pages.triggered.connect(lambda: self.editor.show_pages_panel(self.editor.btn_page_settings))
         self.addAction(self.action_pages)
 
         self.action_dots = QAction("Show &Desk Dot Grid", self)
@@ -397,6 +398,7 @@ class MainWindow(QMainWindow):
         menu_view.add_command("Toggle Notes Sidebar", "Ctrl+Shift+S", "file", tokens.note_icon, self.action_toggle_sidebar.trigger)
         menu_view.add_command("Toggle AI Side Panel", "Ctrl+Shift+A", "robot", tokens.text_muted, self.action_toggle_ai.trigger)
         menu_view.add_command("Pages Panel...", "Ctrl+Shift+P", "file", tokens.text_muted, self.action_pages.trigger)
+        menu_view.add_command("Page Border...", "", "square", tokens.text_muted, self.action_page_border.trigger)
         menu_view.add_separator()
         self._item_dots = menu_view.add_command("Show Desk Dot Grid", "", "grid", None, self.action_dots.toggle, checkable=True, checked=self.action_dots.isChecked())
         self._item_word_sugg = menu_view.add_command("Word Suggestions While Typing", "", "pen", None, self.action_word_suggestions.toggle, checkable=True, checked=self.action_word_suggestions.isChecked())
@@ -455,7 +457,6 @@ class MainWindow(QMainWindow):
         self.action_select_all.setIcon(get_fa_icon("grid", theme, 16))
 
         self.action_ai_suggest.setIcon(get_fa_icon("sparkles", theme, 16))
-        self.action_ai_code.setIcon(get_fa_icon("code", theme, 16))
         self.action_ai_polish.setIcon(get_fa_icon("pen", theme, 16))
         self.action_ai_summarize.setIcon(get_fa_icon("align_left", theme, 16))
         if hasattr(self, "menu_ai_edits"):
@@ -463,7 +464,6 @@ class MainWindow(QMainWindow):
 
         self.action_copilot.setIcon(get_fa_icon("sparkles", theme, 16))
         self.action_ai_suggest_main.setIcon(get_fa_icon("sparkles", theme, 16))
-        self.action_ai_code_main.setIcon(get_fa_icon("code", theme, 16))
         self.action_model.setIcon(get_fa_icon("gear", theme, 16))
         self.action_ai_settings.setIcon(get_fa_icon("sparkles", theme, 16))
         self.action_toggle_ai.setIcon(get_fa_icon("robot", theme, 16))
@@ -550,6 +550,21 @@ class MainWindow(QMainWindow):
         if native_document:
             self.editor.set_page_size(native_document.page_size)
             self.editor.set_margins(*native_document.margins_mm)
+            if native_document.page_border:
+                self.editor.set_page_border(native_document.page_border)
+            else:
+                self.editor.clear_page_border()
+        elif note.get("page_border"):
+            try:
+                import json
+                border_data = json.loads(note["page_border"])
+                self.editor.set_page_border(border_data)
+            except Exception:
+                self.editor.clear_page_border()
+        else:
+            self.editor.clear_page_border()
+        self.ribbon.set_page_size_display(native_document.page_size if native_document else self.editor.current_page_size)
+        self.ribbon.set_margins_display(self.editor.current_margins_mm)
         self.is_loading_note = False
         self.setWindowTitle(f"{note['title']} - Skynotes by Neuraon")
         self.status_bar.showMessage(f"Loaded: {note['title']}", 2500)
@@ -576,6 +591,8 @@ class MainWindow(QMainWindow):
         html = self.editor.get_html()
         plain = self.editor.get_plain_text()
 
+        import json
+        border_json = json.dumps(self.editor.get_page_border()) if self.editor.get_page_border() else None
         if not self.current_note_id:
             if (not title or title == "Untitled Document") and not plain.strip():
                 return False
@@ -583,7 +600,8 @@ class MainWindow(QMainWindow):
                 title=title if title != "Untitled Document" else "Untitled Note",
                 folder_id=self.sidebar.current_folder_id,
                 content_html=html,
-                content_plain=plain
+                content_plain=plain,
+                page_border=border_json,
             )
             self.sidebar.current_note_id = self.current_note_id
         else:
@@ -592,6 +610,7 @@ class MainWindow(QMainWindow):
                 title=title,
                 content_html=html,
                 content_plain=plain,
+                page_border=border_json,
             )
 
         if self.current_nt_path:
@@ -624,6 +643,7 @@ class MainWindow(QMainWindow):
             title=self.editor.get_title(), html=self.editor.get_html(),
             page_size=self.editor.current_page_size,
             margins_mm=tuple(self.editor.current_margins_mm),
+            page_border=self.editor.get_page_border(),
         )
 
     def _write_current_nt(self, path: Path) -> Path:
@@ -666,6 +686,10 @@ class MainWindow(QMainWindow):
             self.is_loading_note = True
             self.editor.set_page_size(document.page_size)
             self.editor.set_margins(*document.margins_mm)
+            if document.page_border:
+                self.editor.set_page_border(document.page_border)
+            else:
+                self.editor.clear_page_border()
             self.is_loading_note = False
             self.current_nt_path = native_path
             self.has_unsaved_changes = False
@@ -772,6 +796,20 @@ class MainWindow(QMainWindow):
         prompt = f"{instruction}\n\nSelected text:\n\"{selected_text}\"" if selected_text else instruction
         self.ai_panel.txt_input.setPlainText(prompt)
         self.ai_panel.txt_input.setFocus()
+
+    def _open_page_border_dialog(self):
+        from app.ui.borders import PageBorderDialog
+        current_border = self.editor.get_page_border()
+        dialog = PageBorderDialog(initial_border=current_border, parent=self)
+        dialog.preview_changed.connect(self.editor.preview_page_border)
+        dialog.reset_requested.connect(self.editor.reset_page_border)
+
+        if dialog.exec():
+            new_border = dialog.get_border_config()
+            self.editor.set_page_border(new_border)
+            self._on_editor_modified()
+        else:
+            self.editor.preview_page_border(current_border)
 
     def _open_model_dialog(self):
         dialog = ModelDialog(self)
@@ -915,7 +953,30 @@ class MainWindow(QMainWindow):
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         dialog = QPrintDialog(printer, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.editor.text_edit.print(printer)
+            border = self.editor.get_page_border()
+            if border and border.get("enabled", True) and border.get("all_sides", True):
+                from PyQt6.QtGui import QAbstractTextDocumentLayout
+                res = printer.resolution()
+                paint_rect = printer.pageLayout().paintRectPixels(res)
+                doc = self.editor.get_document()
+                doc.setPageSize(QRectF(paint_rect).size())
+                painter = QPainter(printer)
+                for page_num in range(doc.pageCount()):
+                    if page_num > 0:
+                        printer.newPage()
+                    w = painter.window().width()
+                    h = painter.window().height()
+                    rect = QRectF(0, 0, w, h)
+                    Exporter._draw_pdf_border(painter, rect, border, res)
+                    painter.save()
+                    painter.translate(0, -page_num * h)
+                    ctx = QAbstractTextDocumentLayout.PaintContext()
+                    ctx.clip = QRectF(0, page_num * h, w, h)
+                    doc.documentLayout().draw(painter, ctx)
+                    painter.restore()
+                painter.end()
+            else:
+                self.editor.text_edit.print(printer)
             self.status_bar.showMessage("Document sent to printer.", 2500)
 
     def _export_pdf(self):
@@ -929,7 +990,8 @@ class MainWindow(QMainWindow):
                 self.editor.get_document(),
                 file_path,
                 page_size_name=self.editor.current_page_size,
-                margins_mm=self.editor.current_margins_mm
+                margins_mm=self.editor.current_margins_mm,
+                border_config=self.editor.get_page_border()
             )
             if success:
                 QMessageBox.information(self, "Export Complete", f"Note exported to PDF:\n{file_path}")

@@ -56,6 +56,8 @@ class StorageManager:
             note_columns = {row[1] for row in conn.execute("PRAGMA table_info(notes)")}
             if "source_path" not in note_columns:
                 conn.execute("ALTER TABLE notes ADD COLUMN source_path TEXT NULL")
+            if "page_border" not in note_columns:
+                conn.execute("ALTER TABLE notes ADD COLUMN page_border TEXT NULL")
 
             # Populate with a welcoming note if completely empty
             cur = conn.cursor()
@@ -260,16 +262,16 @@ class StorageManager:
         return new_folder_id
 
     # --- Note Operations ---
-    def create_note(self, title="Untitled Note", folder_id=None, content_html="", content_plain="", source_path=None):
+    def create_note(self, title="Untitled Note", folder_id=None, content_html="", content_plain="", source_path=None, page_border=None):
         with self.get_connection() as conn:
             cur = conn.cursor()
             now = _utc_now()
             cur.execute(
                 """
-                INSERT INTO notes (title, folder_id, content_html, content_plain, source_path, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO notes (title, folder_id, content_html, content_plain, source_path, page_border, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (title, folder_id, content_html, content_plain, source_path, now, now)
+                (title, folder_id, content_html, content_plain, source_path, page_border, now, now)
             )
             conn.commit()
             return cur.lastrowid
@@ -324,7 +326,7 @@ class StorageManager:
             row = cur.fetchone()
             return dict(row) if row else None
 
-    def update_note(self, note_id, title=None, content_html=None, content_plain=None, is_pinned=None, folder_id=_UNSET, source_path=_UNSET):
+    def update_note(self, note_id, title=None, content_html=None, content_plain=None, is_pinned=None, folder_id=_UNSET, source_path=_UNSET, page_border=_UNSET):
         with self.get_connection() as conn:
             cur = conn.cursor()
             fields = []
@@ -348,6 +350,9 @@ class StorageManager:
             if source_path is not _UNSET:
                 fields.append("source_path = ?")
                 params.append(str(Path(source_path).resolve()) if source_path else None)
+            if page_border is not _UNSET:
+                fields.append("page_border = ?")
+                params.append(page_border)
 
             if not fields:
                 return

@@ -3,19 +3,20 @@ import re
 from datetime import datetime
 from PyQt6.QtWidgets import (
     QToolBar, QToolButton, QComboBox, QFontComboBox,
-    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QFrame, QMenu,
-    QStylePainter, QStyleOptionComboBox, QStyle
+    QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QLabel, QFrame, QMenu,
+    QStylePainter, QStyleOptionComboBox, QStyle, QWidgetAction, QGraphicsDropShadowEffect
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QSize, QObject
+from PyQt6.QtCore import Qt, pyqtSignal, QSize, QObject, QPoint
 from PyQt6.QtGui import (
     QFont, QTextCharFormat, QTextCursor, QTextListFormat, QPainter,
     QTextBlockFormat, QColor, QIcon, QAction
 )
 from app.ui.link_dialog import InsertHyperlinkDialog
-from app.ui.borders import CustomMarginsDialog, BorderHelper
+from app.ui.borders import CustomMarginsDialog
 from app.ui.color_palette import ColorPaletteMenu
 from app.ui.icons import get_fa_icon, get_list_icon, get_line_spacing_icon, get_text_case_icon, create_color_bar_icon
 from app.ui.font_text_widget import FontTextInputWidget
+from app.ui.style import get_tokens
 from app.config import config
 from app.core.rich_text_security import insert_safe_link
 
@@ -59,6 +60,22 @@ class FontSizeComboBox(QComboBox):
         chevron = get_fa_icon("chevron_down", config.get("theme", "dark"), 9, custom_color="#0ea5e9")
         pixmap = chevron.pixmap(QSize(9, 9))
         painter.drawPixmap(self.width() - 18, (self.height() - 9) // 2, pixmap)
+
+
+class PageSettingsComboBox(QComboBox):
+    """Page-size and margin picker with a crisp, theme-aware chevron icon."""
+
+    def paintEvent(self, event):
+        painter = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
+
+        theme = config.get("theme", "dark")
+        color = get_tokens(theme).text_secondary
+        chevron = get_fa_icon("chevron_down", theme, 10, custom_color=color)
+        painter.drawPixmap(self.width() - 19, (self.height() - 10) // 2, chevron.pixmap(10, 10))
 
 
 class FontSizeWidget(QWidget):
@@ -180,8 +197,8 @@ class RibbonBar(QToolBar):
     page_size_changed = pyqtSignal(str)              # "A4" or "A5"
     pages_requested = pyqtSignal()
     margins_changed = pyqtSignal(int, int, int, int) # top, bottom, left, right in mm
+    page_border_requested = pyqtSignal()
     insert_link_requested = pyqtSignal()
-    border_applied = pyqtSignal(str, str, int, str)
     toggle_sidebar_clicked = pyqtSignal()
     toggle_ai_clicked = pyqtSignal()
     zoom_changed = pyqtSignal(int)
@@ -596,20 +613,8 @@ class RibbonBar(QToolBar):
         self.btn_datetime.setMenu(dt_menu)
         self.addWidget(self.btn_datetime)
 
-        # 10. Borders & Shading Menu
-        self.btn_borders = QToolButton()
-        self.btn_borders.setText("Borders ▾")
-        self.btn_borders.setFixedHeight(32)
-        self.btn_borders.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.borders_menu = QMenu(self)
-        self._build_borders_menu()
-        self.btn_borders.setMenu(self.borders_menu)
-        self.addWidget(self.btn_borders)
-
-        self.addSeparator()
-
-        # 11. Page Setup: Size (A4 / A5) & Margins
-        self.page_size_combo = ElidedComboBox()
+        # Page setup is a compact contextual menu, separate from formatting.
+        self.page_size_combo = ElidedComboBox(self)
         self.page_size_combo.addItem("Page: A4")
         self.page_size_combo.addItem("Page: A5")
         self.page_size_combo.setFixedHeight(32)
@@ -617,17 +622,15 @@ class RibbonBar(QToolBar):
             self.page_size_combo.view().setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.page_size_combo.setToolTip("Select Document Page Format")
         self.page_size_combo.currentTextChanged.connect(self._on_page_size_changed)
-        self.addWidget(self.page_size_combo)
+        self.page_size_combo.hide()
 
-        self.btn_pages = QToolButton()
+        self.btn_pages = QToolButton(self)
         self.btn_pages.setText("Pages")
         self.btn_pages.setToolTip("Show pages in this document")
-        self.btn_pages.setFixedHeight(32)
-        self.btn_pages.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pages.clicked.connect(self.pages_requested.emit)
-        self.addWidget(self.btn_pages)
+        self.btn_pages.hide()
 
-        self.margins_combo = ElidedComboBox()
+        self.margins_combo = ElidedComboBox(self)
         self.margins_combo.addItem("Margins: Normal")
         self.margins_combo.addItem("Narrow (12.7 mm)")
         self.margins_combo.addItem("Moderate (19 mm)")
@@ -638,10 +641,10 @@ class RibbonBar(QToolBar):
             self.margins_combo.view().setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.margins_combo.setToolTip("Configure Document Margins")
         self.margins_combo.activated.connect(self._on_margin_selected)
-        self.addWidget(self.margins_combo)
+        self.margins_combo.hide()
 
         # 12. Document Zoom Dropdown
-        self.zoom_combo = ElidedComboBox()
+        self.zoom_combo = ElidedComboBox(self)
         self.zoom_combo.addItem("100%")
         self.zoom_combo.addItem("50%")
         self.zoom_combo.addItem("75%")
@@ -659,9 +662,90 @@ class RibbonBar(QToolBar):
         self.zoom_combo.setToolTip("Document Zoom Level")
         self.zoom_combo.activated.connect(self._on_zoom_selected)
         self.zoom_combo.setFixedWidth(88)
-        self.addWidget(self.zoom_combo)
+        self.zoom_combo.hide()
 
-        self.addSeparator()
+        self.page_setup_menu = QMenu(self)
+        self.page_setup_content = QWidget()
+        self.page_setup_content.setObjectName("pageSetupContent")
+        self.page_setup_content.setFixedWidth(276)
+        popup_layout = QGridLayout(self.page_setup_content)
+        popup_layout.setContentsMargins(12, 10, 12, 12)
+        popup_layout.setHorizontalSpacing(10)
+        popup_layout.setVerticalSpacing(6)
+        popup_title = QLabel("Page Settings")
+        popup_title.setObjectName("pageSetupTitle")
+        popup_layout.addWidget(popup_title, 0, 0, 1, 2)
+
+        paper_label = QLabel("Paper Size")
+        popup_layout.addWidget(paper_label, 1, 0)
+        self.page_size_picker = PageSettingsComboBox()
+        self.page_size_picker.setObjectName("pageSizePicker")
+        self.page_size_picker.addItems(("A4", "A5"))
+        self.page_size_picker.setFixedHeight(34)
+        self.page_size_picker.currentTextChanged.connect(lambda value: self._on_page_size_changed(f"Page: {value}"))
+        popup_layout.addWidget(self.page_size_picker, 2, 0)
+
+        orientation_label = QLabel("Orientation")
+        popup_layout.addWidget(orientation_label, 1, 1)
+        self.orientation_value = QToolButton()
+        self.orientation_value.setText("Portrait  ›")
+        self.orientation_value.setEnabled(False)
+        self.orientation_value.setFixedHeight(34)
+        popup_layout.addWidget(self.orientation_value, 2, 1)
+
+        margins_label = QLabel("Margins")
+        popup_layout.addWidget(margins_label, 3, 0, 1, 2)
+        self.margins_picker = PageSettingsComboBox()
+        self.margins_picker.setObjectName("pageMarginsPicker")
+        self.margins_picker.addItems(("Normal", "Narrow (12.7 mm)", "Moderate (19 mm)", "Wide (50 mm)", "Custom Margins..."))
+        self.margins_picker.setFixedHeight(34)
+        self.margins_picker.activated.connect(self._on_margin_selected)
+        popup_layout.addWidget(self.margins_picker, 4, 0, 1, 2)
+
+        border_label = QLabel("Page Border")
+        popup_layout.addWidget(border_label, 5, 0, 1, 2)
+        self.btn_border_setup = QToolButton()
+        self.btn_border_setup.setObjectName("btnPageBorderSetup")
+        self.btn_border_setup.setText("Border Settings…")
+        self.btn_border_setup.setFixedHeight(34)
+        self.btn_border_setup.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_border_setup.clicked.connect(self._on_border_button_clicked)
+        popup_layout.addWidget(self.btn_border_setup, 6, 0, 1, 2)
+
+        popup_action = QWidgetAction(self.page_setup_menu)
+        popup_action.setDefaultWidget(self.page_setup_content)
+        self.page_setup_menu.addAction(popup_action)
+        # Keep the required compact radius local to this one popover. The app-wide
+        # menu style remains unchanged for every other menu.
+        self.page_setup_menu.setStyleSheet("QMenu { border-radius: 4px; }")
+        popup_shadow = QGraphicsDropShadowEffect(self.page_setup_menu)
+        popup_shadow.setBlurRadius(18)
+        popup_shadow.setXOffset(0)
+        popup_shadow.setYOffset(4)
+        popup_shadow.setColor(QColor(0, 0, 0, 45))
+        self.page_setup_menu.setGraphicsEffect(popup_shadow)
+        self.btn_page_setup = QToolButton(self)
+        self.btn_page_setup.setObjectName("btnPageSetup")
+        self.btn_page_setup.setText("A4")
+        self.btn_page_setup.setToolTip("Page Setup")
+        self.btn_page_setup.setFixedHeight(24)
+        self.btn_page_setup.setFixedWidth(49)
+        self.btn_page_setup.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_page_setup.clicked.connect(self._show_page_settings_popup)
+        self.btn_page_setup_dropdown = QToolButton(self)
+        self.btn_page_setup_dropdown.setObjectName("btnPageSetupDropdown")
+        self.btn_page_setup_dropdown.setToolTip("Open Page Settings")
+        self.btn_page_setup_dropdown.setAccessibleName("Open Page Settings")
+        self.btn_page_setup_dropdown.setFixedSize(20, 24)
+        self.btn_page_setup_dropdown.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_page_setup_dropdown.clicked.connect(self._show_page_settings_popup)
+        self.page_setup_control = QWidget(self)
+        page_control_layout = QHBoxLayout(self.page_setup_control)
+        page_control_layout.setContentsMargins(0, 0, 0, 0)
+        page_control_layout.setSpacing(0)
+        page_control_layout.addWidget(self.btn_page_setup)
+        page_control_layout.addWidget(self.btn_page_setup_dropdown)
+        self.page_setup_control.setFixedSize(69, 24)
 
         # 13. AI Panel Toggle Button
         self.btn_toggle_ai = QToolButton()
@@ -671,7 +755,6 @@ class RibbonBar(QToolBar):
         self.btn_toggle_ai.setChecked(True)
         self.btn_toggle_ai.setToolTip("Toggle AI Assistant Panel (Ctrl+Shift+A)")
         self.btn_toggle_ai.clicked.connect(self.toggle_ai_clicked.emit)
-        self.addWidget(self.btn_toggle_ai)
         # Connect editor cursor position change to update ribbon states
         self.editor.cursorPositionChanged.connect(self.update_ribbon_states)
         self.editor.currentCharFormatChanged.connect(lambda _fmt: self.update_ribbon_states())
@@ -687,11 +770,16 @@ class RibbonBar(QToolBar):
         self.btn_toggle_sidebar.setIconSize(QSize(16, 16))
         self.btn_toggle_sidebar.setText("Notes")
 
-        if hasattr(self, "btn_pages"):
-            self.btn_pages.setIcon(get_fa_icon("file", theme, 14))
-            self.btn_pages.setIconSize(QSize(14, 14))
-            self.btn_pages.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            self.btn_pages.setText("Pages")
+        if hasattr(self, "btn_page_setup"):
+            selected = self.page_size_combo.currentText()
+            self.set_page_size_display("A5" if "A5" in selected else "A4")
+            self.btn_page_setup.setIcon(get_fa_icon("file", theme, 13))
+            self.btn_page_setup.setIconSize(QSize(13, 13))
+            self.btn_page_setup.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            self.btn_page_setup_dropdown.setIcon(get_fa_icon("chevron_down", theme, 10))
+            self.btn_page_setup_dropdown.setIconSize(QSize(10, 10))
+            self._style_page_setup_popup(theme)
+            self._style_page_settings_button(theme)
 
         self.btn_undo.setIcon(get_fa_icon("undo", theme, 18))
         self.btn_undo.setIconSize(QSize(18, 18))
@@ -825,9 +913,6 @@ class RibbonBar(QToolBar):
         self.btn_line_spacing.setIconSize(QSize(16, 16))
         self.btn_line_spacing.setText("\u25be")
 
-        self.btn_borders.setIcon(get_fa_icon("border_all", theme, 16))
-        self.btn_borders.setIconSize(QSize(16, 16))
-        self.btn_borders.setText("Borders ▾")
 
         # AI Assistant
         self.btn_toggle_ai.setIcon(get_fa_icon("sparkles", theme, 16))
@@ -854,6 +939,12 @@ class RibbonBar(QToolBar):
 
         if hasattr(self, "quick_text_widget"):
             self.quick_text_widget.apply_theme(theme)
+
+        overflow_button = self.findChild(QToolButton, "qt_toolbar_ext_button")
+        if overflow_button is not None:
+            overflow_button.setIcon(get_fa_icon("ellipsis", theme, 14))
+            overflow_button.setIconSize(QSize(14, 14))
+            overflow_button.setToolTip("More formatting options")
 
     def apply_theme(self, theme: str):
         """Applies theme to ribbon and all nested components."""
@@ -894,28 +985,6 @@ class RibbonBar(QToolBar):
         else:
             self.zoom_combo.setCurrentText(item_text)
         self.zoom_combo.blockSignals(False)
-
-    def _build_borders_menu(self):
-        act_box = self.borders_menu.addAction("Box Border (All 4 Sides)")
-        act_box.triggered.connect(lambda: self._apply_border("box"))
-
-        act_lr = self.borders_menu.addAction("2 Sides (Left & Right)")
-        act_lr.triggered.connect(lambda: self._apply_border("two_sides_lr"))
-
-        act_tb = self.borders_menu.addAction("2 Sides (Top & Bottom)")
-        act_tb.triggered.connect(lambda: self._apply_border("two_sides_tb"))
-
-        act_callout = self.borders_menu.addAction("Left Accent Callout Bar")
-        act_callout.triggered.connect(lambda: self._apply_border("left_accent"))
-
-        act_divider = self.borders_menu.addAction("Bottom Divider Line")
-        act_divider.triggered.connect(lambda: self._apply_border("bottom_divider"))
-
-    def _apply_border(self, border_type: str):
-        cursor = self.editor.textCursor()
-        selected_text = self._selected_text_html("Note callout text here...")
-        html_wrapped = BorderHelper.wrap_in_border(selected_text, border_type=border_type)
-        cursor.insertHtml(html_wrapped)
 
     def _selected_text_html(self, fallback: str) -> str:
         selected = self.editor.textCursor().selectedText()
@@ -1273,7 +1342,81 @@ class RibbonBar(QToolBar):
     # --- Page Setup & Margins Handlers ---
     def _on_page_size_changed(self, text: str):
         size = "A5" if "A5" in text else "A4"
+        self.set_page_size_display(size)
         self.page_size_changed.emit(size)
+
+    def set_page_size_display(self, size: str):
+        size = "A5" if size == "A5" else "A4"
+        if hasattr(self, "page_size_combo"):
+            self.page_size_combo.blockSignals(True)
+            self.page_size_combo.setCurrentIndex(1 if size == "A5" else 0)
+            self.page_size_combo.blockSignals(False)
+        if hasattr(self, "btn_page_setup"):
+            self.btn_page_setup.setText(size)
+        if hasattr(self, "page_size_picker"):
+            self.page_size_picker.blockSignals(True)
+            self.page_size_picker.setCurrentIndex(1 if size == "A5" else 0)
+            self.page_size_picker.blockSignals(False)
+
+    def set_margins_display(self, margins):
+        values = tuple(margins)
+        index = {
+            (25, 25, 25, 25): 0,
+            (13, 13, 13, 13): 1,
+            (25, 25, 19, 19): 2,
+            (25, 25, 50, 50): 3,
+        }.get(values, 4)
+        self.margins_picker.blockSignals(True)
+        self.margins_picker.setCurrentIndex(index)
+        self.margins_picker.blockSignals(False)
+
+    def attach_page_settings_control(self, document_editor):
+        document_editor.set_page_settings_control(self.page_setup_control)
+        self._style_page_settings_button(config.get("theme", "dark"))
+
+    def _style_page_settings_button(self, theme: str):
+        tokens = get_tokens(theme)
+        button_style = f"""
+            QToolButton {{ color: {tokens.text_primary}; background: transparent;
+                border: 1px solid transparent; border-radius: 4px;
+                padding: 2px 5px; font-size: 11px; font-weight: 600; }}
+            QToolButton:hover {{ background: {tokens.bg_surface_hover}; border-color: {tokens.border_medium}; }}
+            QToolButton:focus {{ border-color: {tokens.border_focus}; }}
+        """
+        self.btn_page_setup.setStyleSheet(button_style)
+        self.btn_page_setup_dropdown.setStyleSheet(button_style + " QToolButton { padding: 2px 3px; }")
+
+    def _style_page_setup_popup(self, theme: str):
+        tokens = get_tokens(theme)
+        self.page_setup_menu.setStyleSheet(f"""
+            QMenu {{ background: {tokens.bg_surface_elevated}; color: {tokens.text_primary};
+                border: 1px solid {tokens.border_medium}; border-radius: 4px; padding: 4px; }}
+        """)
+        self.page_setup_content.setStyleSheet(f"""
+            QWidget#pageSetupContent {{ background: {tokens.bg_surface_elevated}; color: {tokens.text_primary}; }}
+            QLabel {{ color: {tokens.text_secondary}; font-size: 12px; background: transparent; }}
+            QLabel#pageSetupTitle {{ color: {tokens.text_primary}; font-size: 15px; font-weight: 650; padding-bottom: 2px; }}
+            QComboBox, QToolButton {{ background: {tokens.bg_surface}; color: {tokens.text_primary}; border: 1px solid {tokens.border_medium}; border-radius: 4px; padding: 0 10px; text-align: left; }}
+            QComboBox#pageSizePicker::down-arrow, QComboBox#pageMarginsPicker::down-arrow {{ image: none; border: none; width: 0px; height: 0px; }}
+            QComboBox:hover, QToolButton:hover {{ border-color: {tokens.border_focus}; background: {tokens.bg_surface_hover}; }}
+            QComboBox:disabled, QToolButton:disabled {{ color: {tokens.text_secondary}; opacity: 1; }}
+        """)
+
+    def _show_page_settings_popup(self):
+        menu = self.page_setup_menu
+        menu.ensurePolished()
+        menu.adjustSize()
+        anchor = self.btn_page_setup
+        top_left = anchor.mapToGlobal(QPoint(0, 0))
+        size = menu.sizeHint()
+        screen = anchor.screen() if hasattr(anchor, "screen") else None
+        area = screen.availableGeometry() if screen else None
+        x = top_left.x()
+        y = top_left.y() - size.height() - 5
+        if area:
+            x = max(area.left() + 4, min(x, area.right() - size.width() - 4))
+            y = max(area.top() + 4, min(y, area.bottom() - size.height() - 4))
+        menu.popup(QPoint(x, y))
 
     def _on_margin_selected(self, index: int):
         margins = {
@@ -1290,6 +1433,10 @@ class RibbonBar(QToolBar):
             if dialog.exec():
                 top, bottom, left, right = dialog.get_margins_mm()
                 self.margins_changed.emit(top, bottom, left, right)
+
+    def _on_border_button_clicked(self):
+        self.page_setup_menu.close()
+        self.page_border_requested.emit()
 
     def update_ribbon_states(self):
         """Syncs ribbon buttons with formatting at current cursor position."""

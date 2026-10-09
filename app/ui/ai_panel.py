@@ -440,7 +440,7 @@ class AIPanel(QFrame):
 
     def _execute_preset(self, preset_type: str):
         note_data = self.get_current_note_fn()
-        aliases = {"polish": "polish_text", "suggest_edits": "polish_text", "code": "explain"}
+        aliases = {"polish": "polish_text", "suggest_edits": "polish_text"}
         action_id = aliases.get(preset_type, preset_type)
         action = get_action(action_id)
         if not action:

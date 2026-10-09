@@ -11,6 +11,7 @@ class ThemeTokens:
 
     # Window & Surface Backgrounds
     bg_window: str
+    bg_toolbar: str
     bg_surface: str
     bg_surface_elevated: str
     bg_surface_hover: str
@@ -174,46 +175,47 @@ class UI:
 DARK_TOKENS = ThemeTokens(
     name="dark",
     # Surfaces
-    bg_window="#11111b",
-    bg_surface="#181825",
-    bg_surface_elevated="#1e1e2e",
-    bg_surface_hover="#26283b",
-    bg_surface_active="#313244",
-    bg_surface_selected="#252945",
+    bg_window="#0B1018",
+    bg_toolbar="#101722",
+    bg_surface="#151C28",
+    bg_surface_elevated="#1A2230",
+    bg_surface_hover="#202A39",
+    bg_surface_active="#263448",
+    bg_surface_selected="#1D3B68",
 
     # Canvas & Document Page (Pure White Paper Canvas)
-    bg_desk="#11111b",
+    bg_desk="#0B1018",
     canvas_dot="#31344f",
     bg_page="#ffffff",
-    border_page="#cbd5e1",
+    border_page="#283344",
     shadow_page="rgba(0, 0, 0, 0.65)",
 
     # Typography
-    text_primary="#cdd6f4",
-    text_secondary="#a6adc8",
-    text_muted="#6c7086",
+    text_primary="#F1F4F8",
+    text_secondary="#9BA7B8",
+    text_muted="#768397",
     text_disabled="#585b70",
     text_on_accent="#ffffff",
 
     # Borders & Focus
-    border_subtle="#24273a",
-    border_medium="#313244",
-    border_focus="#6366f1",
-    focus_ring="#6366f1",
+    border_subtle="#283344",
+    border_medium="#283344",
+    border_focus="#2563EB",
+    focus_ring="#2563EB",
 
     # Primary Actions
-    action_primary_bg="#4f46e5",
-    action_primary_hover="#4338ca",
-    action_primary_pressed="#3730a3",
-    action_primary_border="#6366f1",
+    action_primary_bg="#2563EB",
+    action_primary_hover="#1D4ED8",
+    action_primary_pressed="#1E40AF",
+    action_primary_border="#2563EB",
     action_primary_text="#ffffff",
 
     # Secondary Actions
-    action_secondary_bg="#1e1e2e",
-    action_secondary_hover="#26283b",
-    action_secondary_pressed="#313244",
-    action_secondary_border="#313244",
-    action_secondary_text="#cdd6f4",
+    action_secondary_bg="#1A2230",
+    action_secondary_hover="#202A39",
+    action_secondary_pressed="#263448",
+    action_secondary_border="#283344",
+    action_secondary_text="#F1F4F8",
 
     # Destructive / Danger
     danger="#ef4444",
@@ -250,70 +252,71 @@ DARK_TOKENS = ThemeTokens(
 
     # Entity Icons
     folder_icon="#f59e0b",
-    note_icon="#818cf8",
-    note_active_icon="#a5b4fc",
+    note_icon="#2563EB",
+    note_active_icon="#60A5FA",
     pin_icon="#fbbf24",
 
     # Inputs
-    bg_input="#181825",
-    bg_input_hover="#1e1e2e",
-    bg_input_focus="#1e1e2e",
-    border_input="#313244",
-    border_input_focus="#6366f1",
+    bg_input="#151C28",
+    bg_input_hover="#1A2230",
+    bg_input_focus="#1A2230",
+    border_input="#283344",
+    border_input_focus="#2563EB",
 
     # Disabled
-    bg_disabled="#181825",
-    border_disabled="#24273a",
+    bg_disabled="#151C28",
+    border_disabled="#283344",
 
     # Scrollbars
-    scrollbar_bg="#181825",
-    scrollbar_handle="#313244",
-    scrollbar_handle_hover="#45475a",
+    scrollbar_bg="#101722",
+    scrollbar_handle="#283344",
+    scrollbar_handle_hover="#3B4A60",
 )
 
 LIGHT_TOKENS = ThemeTokens(
     name="light",
     # Surfaces
-    bg_window="#f8fafc",
+    bg_window="#F5F6F8",
+    bg_toolbar="#ffffff",
     bg_surface="#ffffff",
-    bg_surface_elevated="#f1f5f9",
-    bg_surface_hover="#f1f5f9",
-    bg_surface_active="#e2e8f0",
-    bg_surface_selected="#eef2ff",
+    bg_surface_elevated="#F8F9FB",
+    bg_surface_hover="#EEF2FF",
+    bg_surface_active="#E3E9F8",
+    bg_surface_selected="#EEF2FF",
 
     # Canvas & Document Page
-    bg_desk="#e2e8f0",
+    bg_desk="#E9EBEF",
     canvas_dot="#cbd5e1",
     bg_page="#ffffff",
-    border_page="#cbd5e1",
+    border_page="#D9DDE4",
     shadow_page="rgba(15, 23, 42, 0.12)",
 
     # Typography
-    text_primary="#0f172a",
-    text_secondary="#334155",
-    text_muted="#64748b",
+    text_primary="#17191D",
+    text_secondary="#5F6672",
+    text_muted="#5F6672",
     text_disabled="#94a3b8",
     text_on_accent="#ffffff",
 
     # Borders & Focus
-    border_subtle="#f1f5f9",
-    border_medium="#e2e8f0",
-    border_focus="#4f46e5",
-    focus_ring="#4f46e5",
+    border_subtle="#D9DDE4",
+    border_medium="#D9DDE4",
+    border_focus="#2563EB",
+    focus_ring="#2563EB",
 
     # Primary Actions
-    action_primary_bg="#4f46e5",
-    action_primary_hover="#4338ca",
-    action_primary_pressed="#3730a3",
-    action_primary_border="#4338ca",
+    action_primary_bg="#2563EB",
+    action_primary_hover="#1D4ED8",
+    action_primary_pressed="#1E40AF",
+    action_primary_border="#2563EB",
     action_primary_text="#ffffff",
 
     # Secondary Actions
     action_secondary_bg="#f8fafc",
-    action_secondary_hover="#f1f5f9",
-    action_secondary_pressed="#e2e8f0",
-    action_secondary_border="#cbd5e1",
-    action_secondary_text="#0f172a",
+    action_secondary_hover="#EEF2FF",
+    action_secondary_pressed="#E3E9F8",
+    action_secondary_border="#D9DDE4",
+    action_secondary_text="#17191D",
 
     # Destructive / Danger
     danger="#ef4444",
@@ -350,16 +353,16 @@ LIGHT_TOKENS = ThemeTokens(
 
     # Entity Icons
     folder_icon="#d97706",
-    note_icon="#4f46e5",
-    note_active_icon="#4338ca",
+    note_icon="#2563EB",
+    note_active_icon="#1D4ED8",
     pin_icon="#d97706",
 
     # Inputs
     bg_input="#ffffff",
-    bg_input_hover="#f8fafc",
+    bg_input_hover="#EEF2FF",
     bg_input_focus="#ffffff",
-    border_input="#cbd5e1",
-    border_input_focus="#4f46e5",
+    border_input="#D9DDE4",
+    border_input_focus="#2563EB",
 
     # Disabled
     bg_disabled="#f1f5f9",
@@ -391,7 +394,7 @@ QMainWindow {{
 
 /* Application Menu Bar */
 QMenuBar {{
-    background-color: {t.bg_surface};
+    background-color: {t.bg_toolbar};
     color: {t.text_primary};
     border-bottom: 1px solid {t.border_medium};
     padding: 2px 6px;
@@ -496,7 +499,7 @@ QScrollArea > QWidget > QWidget {{
 
 /* Top Ribbon & Toolbars */
 QToolBar#ribbonBar {{
-    background-color: {t.bg_surface};
+    background-color: {t.bg_toolbar};
     border-bottom: 1px solid {t.border_medium};
     padding: 5px 10px;
     spacing: 6px;
@@ -1162,12 +1165,12 @@ QMenu::item {{
 }}
 
 QMenu::item:selected {{
-    background-color: {"rgba(99, 102, 241, 0.14)" if t.name == "dark" else "rgba(79, 70, 229, 0.08)"};
+    background-color: {"rgba(99, 102, 241, 0.14)" if t.name == "dark" else "rgba(37, 99, 235, 0.10)"};
     color: {t.text_primary};
 }}
 
 QMenu::item:pressed {{
-    background-color: {"rgba(99, 102, 241, 0.28)" if t.name == "dark" else "rgba(79, 70, 229, 0.18)"};
+    background-color: {"rgba(99, 102, 241, 0.28)" if t.name == "dark" else "rgba(37, 99, 235, 0.18)"};
     color: {t.text_primary};
 }}
 

@@ -38,6 +38,7 @@ class NTDocument:
     html: str
     page_size: str = "A4"
     margins_mm: tuple[int, int, int, int] = (25, 25, 25, 25)
+    page_border: dict | None = None
     ai_context: dict | None = None
     format_version: int = CURRENT_VERSION
 
@@ -63,9 +64,20 @@ def _document_parts(document: NTDocument):
     if not isinstance(context, dict):
         raise NTFormatError("Document AI context must be an object.")
     html_data = document.html.encode("utf-8")
+    page_meta = {"size": document.page_size, "margins_mm": list(margins)}
+    if document.page_border and isinstance(document.page_border, dict):
+        border = document.page_border
+        if isinstance(border.get("style"), str) and isinstance(border.get("color"), str):
+            page_meta["border"] = {
+                "enabled": bool(border.get("enabled", True)),
+                "style": str(border.get("style", "solid")),
+                "color": str(border.get("color", "#000000")),
+                "all_sides": bool(border.get("all_sides", True)),
+                "width": float(border.get("width", 1.5))
+            }
     metadata = {
         "title": document.title,
-        "page": {"size": document.page_size, "margins_mm": list(margins)},
+        "page": page_meta,
         "ai_context": context,
     }
     metadata_data = json.dumps(metadata, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
@@ -167,7 +179,7 @@ def load_nt(path: str | os.PathLike) -> NTDocument:
                     or not isinstance(metadata.get("title"), str) or len(metadata["title"]) > 4096):
                 raise NTFormatError("The NT document metadata is invalid.")
             page = metadata.get("page", {})
-            if not isinstance(page, dict) or set(page) != {"size", "margins_mm"}:
+            if not isinstance(page, dict) or not {"size", "margins_mm"}.issubset(set(page)) or not set(page).issubset({"size", "margins_mm", "border"}):
                 raise NTFormatError("The NT document page settings are invalid.")
             size = page.get("size") if isinstance(page, dict) else None
             margins = page.get("margins_mm") if isinstance(page, dict) else None
@@ -175,13 +187,21 @@ def load_nt(path: str | os.PathLike) -> NTDocument:
                 raise NTFormatError("The NT document page settings are invalid.")
             if any(type(v) is not int or not 0 <= v <= 100 for v in margins):
                 raise NTFormatError("The NT document margins are invalid.")
+            border_data = page.get("border")
+            if border_data is not None:
+                if (not isinstance(border_data, dict)
+                        or not {"style", "color"}.issubset(set(border_data))
+                        or not set(border_data).issubset({"enabled", "style", "color", "all_sides", "width"})
+                        or border_data.get("style") not in {"solid", "dotted", "dashed", "double"}
+                        or not isinstance(border_data.get("color"), str)):
+                    raise NTFormatError("The NT document page border settings are invalid.")
             ai_context = metadata.get("ai_context", {})
             if not isinstance(ai_context, dict):
                 raise NTFormatError("The NT document AI context is invalid.")
             raw_html = archive.read("nt/document.html").decode("utf-8")
             if len(raw_html.encode("utf-8")) > MAX_HTML_BYTES:
                 raise NTFormatError("The NT document content exceeds safe size limits.")
-            return NTDocument(metadata["title"], sanitize_rich_html(raw_html), size, tuple(margins), ai_context, version)
+            return NTDocument(metadata["title"], sanitize_rich_html(raw_html), size, tuple(margins), border_data, ai_context, version)
     except NTFormatError:
         raise
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, UnicodeError, json.JSONDecodeError, KeyError,

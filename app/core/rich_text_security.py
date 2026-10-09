@@ -124,15 +124,6 @@ def _safe_style(raw: str) -> str:
             declarations.append(f"{name}: {low}")
         elif name == "white-space" and low in {"normal", "pre", "pre-wrap", "pre-line"}:
             declarations.append(f"{name}: {low}")
-        elif name in {"border", "border-left", "border-right", "border-top", "border-bottom"}:
-            parts = value.split()
-            width = next((part.lower() for part in parts if re.fullmatch(r"(?:\d{1,3}(?:\.\d{1,2})?)(?:px|pt)", part.lower())), None)
-            style_part = next((part.lower() for part in parts if part.lower() in {"none", "solid", "dashed", "dotted", "double"}), None)
-            color = next((part for part in parts if QColor(part).isValid()), None)
-            if width and style_part and color and float(re.match(r"[\d.]+", width).group()) <= 100:
-                declarations.append(f"{name}: {width} {style_part} {color}")
-        elif name == "border-radius" and re.fullmatch(r"\d{1,2}(?:\.\d{1,2})?px", low):
-            declarations.append(f"{name}: {low}")
     return "; ".join(declarations)
 
 
@@ -195,7 +186,7 @@ class _RichTextSanitizer(HTMLParser):
             bgcolor = attributes.get("bgcolor", "")
             if bgcolor and QColor(bgcolor).isValid():
                 rendered.append(f'bgcolor="{escape(bgcolor, quote=True)}"')
-            for name in ("border", "cellpadding", "cellspacing"):
+            for name in ("cellpadding", "cellspacing"):
                 value = attributes.get(name, "")
                 if re.fullmatch(r"\d{1,3}", value) and int(value) <= 100:
                     rendered.append(f'{name}="{value}"')

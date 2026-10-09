@@ -2,7 +2,7 @@ import html
 import re
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit,
-    QLabel, QFrame, QPushButton, QToolButton, QMenu, QSlider, QInputDialog
+    QLabel, QFrame, QPushButton, QToolButton, QMenu, QSlider, QInputDialog, QWidgetAction
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QUrl, QSize, QPoint, QPointF, QRectF
 from PyQt6.QtGui import (
@@ -845,7 +845,7 @@ class Page:
 
 
 class MultiPageCardWidget(QFrame):
-    """Paints Word-like physical paper pages with drop shadows, borders, and desk gaps."""
+    """Paints Word-like physical paper pages with margin guides and desk gaps."""
 
     def __init__(self, editor, parent=None):
         super().__init__(parent)
@@ -864,6 +864,39 @@ class MultiPageCardWidget(QFrame):
     def wheelEvent(self, event):
         event.ignore()
 
+    def _draw_page_border(self, painter: QPainter, rect: QRectF, config: dict):
+        if not config or not config.get("enabled", True) or not config.get("all_sides", True):
+            return
+        style = config.get("style", "solid").lower()
+        color = QColor(config.get("color", "#000000"))
+        width = float(config.get("width", 1.5))
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        if style == "dotted":
+            pen = QPen(color, width, Qt.PenStyle.DotLine)
+            painter.setPen(pen)
+            painter.drawRect(rect)
+        elif style == "dashed":
+            pen = QPen(color, width, Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            painter.drawRect(rect)
+        elif style == "double":
+            pen = QPen(color, 1.0, Qt.PenStyle.SolidLine)
+            painter.setPen(pen)
+            painter.drawRect(rect)
+            inner = rect.adjusted(3, 3, -3, -3)
+            if inner.width() > 0 and inner.height() > 0:
+                painter.drawRect(inner)
+        else:  # solid
+            pen = QPen(color, width, Qt.PenStyle.SolidLine)
+            painter.setPen(pen)
+            painter.drawRect(rect)
+
+        painter.restore()
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -877,25 +910,38 @@ class MultiPageCardWidget(QFrame):
 
         tokens = get_tokens(self._current_theme)
         paper_bg = QColor("#ffffff") # Always pure white paper sheet
-        shadow_color = QColor(0, 0, 0, 95) if self._current_theme == "dark" else QColor(15, 23, 42, 35)
+
+        # Margin calculations in screen pixels
+        top_mm, bottom_mm, left_mm, right_mm = self.editor.current_margins_mm
+        px_per_mm = 96.0 / 25.4
+        left_px = max(10, int(round(left_mm * px_per_mm)))
+        top_px = max(10, int(round(top_mm * px_per_mm)))
+        right_px = max(10, int(round(right_mm * px_per_mm)))
+        bottom_px = max(10, int(round(bottom_mm * px_per_mm)))
+
+        border_cfg = self.editor.get_active_border() if hasattr(self.editor, "get_active_border") else None
 
         for i in range(num_pages):
             page_y = i * (scaled_page_h + self.desk_gap)
             page_rect = QRectF(0, page_y, scaled_w, scaled_page_h)
 
-            # 1. Subtle drop shadow under each page card
-            shadow_rect = page_rect.adjusted(2, 4, -2, 6)
+            # 1. Physical page surface: square corners with no outline or shadow.
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(shadow_color)
-            painter.drawRoundedRect(shadow_rect, 8, 8)
-
-            # 2. Pure white paper sheet
             painter.setBrush(paper_bg)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRoundedRect(page_rect, 6, 6)
+            painter.drawRect(page_rect)
+
+            # 2. Document page border aligned with margins
+            if border_cfg and border_cfg.get("enabled", True) and border_cfg.get("all_sides", True):
+                border_rect = QRectF(
+                    page_rect.left() + left_px,
+                    page_rect.top() + top_px,
+                    page_rect.width() - left_px - right_px,
+                    page_rect.height() - top_px - bottom_px
+                )
+                self._draw_page_border(painter, border_rect, border_cfg)
 
             # 3. Subtle page number footer watermark on bottom right of paper
-            painter.setPen(QColor("#94a3b8"))
+            painter.setPen(QColor(tokens.text_muted))
             font = QFont("Segoe UI", 9)
             painter.setFont(font)
             footer_text = f"Page {i + 1}"
@@ -917,6 +963,8 @@ class DocumentEditor(QWidget):
         super().__init__(parent)
         self.current_page_size = "A4"
         self.current_margins_mm = (25, 25, 25, 25) # Top, Bottom, Left, Right in mm
+        self.current_page_border: dict | None = None
+        self._preview_page_border: dict | None = None
         self.current_zoom = 100
         self._zoom_mode = "actual"
         self._suspend_modified = False
@@ -932,6 +980,7 @@ class DocumentEditor(QWidget):
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
+        self.main_layout = main_layout
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
@@ -997,23 +1046,60 @@ class DocumentEditor(QWidget):
         self.info_bar.setObjectName("editorInfoBar")
         self.info_bar.setFixedHeight(34)
         info_layout = QHBoxLayout(self.info_bar)
-        info_layout.setContentsMargins(16, 0, 16, 0)
+        self.info_layout = info_layout
+        info_layout.setContentsMargins(14, 0, 14, 0)
+        info_layout.setSpacing(6)
+
+        self.lbl_doc_name = QToolButton()
+        self.lbl_doc_name.setObjectName("documentStatusName")
+        self.lbl_doc_name.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.lbl_doc_name.setText("Skynotes")
+        self.lbl_doc_name.setToolTip("Current document")
+        info_layout.addWidget(self.lbl_doc_name)
+
+        self.sep_doc_name = QFrame()
+        self.sep_doc_name.setFrameShape(QFrame.Shape.VLine)
+        info_layout.addWidget(self.sep_doc_name)
+
+        self.lbl_page_size = QLabel("A4")
+        info_layout.addWidget(self.lbl_page_size)
+        self.sep_page_size = QFrame()
+        self.sep_page_size.setFrameShape(QFrame.Shape.VLine)
+        info_layout.addWidget(self.sep_page_size)
+
+        self.lbl_margins = QLabel("Normal Margins")
+        info_layout.addWidget(self.lbl_margins)
+        self.sep_margins = QFrame()
+        self.sep_margins.setFrameShape(QFrame.Shape.VLine)
+        info_layout.addWidget(self.sep_margins)
+
+        self.lbl_page_info = QToolButton()
+        self.lbl_page_info.setObjectName("pageStatusButton")
+        self.lbl_page_info.setToolTip("Page information and navigation")
+        self.lbl_page_info.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lbl_page_info.clicked.connect(lambda: self.show_pages_panel(self.lbl_page_info))
+        info_layout.addWidget(self.lbl_page_info)
+
+        self.sep_page_status = QFrame()
+        self.sep_page_status.setFrameShape(QFrame.Shape.VLine)
+        info_layout.addWidget(self.sep_page_status)
 
         self.lbl_stats = QLabel("0 words  |  0 characters")
         info_layout.addWidget(self.lbl_stats)
 
-        info_layout.addStretch()
+        self.sep_status = QFrame()
+        self.sep_status.setFrameShape(QFrame.Shape.VLine)
+        info_layout.addWidget(self.sep_status)
 
-        self.lbl_page_info = QLabel("A4  |  Normal Margins")
-        info_layout.addWidget(self.lbl_page_info)
-
-        self.lbl_status = QLabel("Saved")
+        self.lbl_status = QLabel("✓  Saved")
         info_layout.addWidget(self.lbl_status)
 
+        info_layout.addStretch()
+
         # Separator
-        self.sep = QFrame()
-        self.sep.setFrameShape(QFrame.Shape.VLine)
-        info_layout.addWidget(self.sep)
+        self.sep_zoom = QFrame()
+        self.sep_zoom.setFrameShape(QFrame.Shape.VLine)
+        info_layout.addWidget(self.sep_zoom)
 
         # Zoom Controls (Word-style: Perfect 24x24 Squares)
         self.btn_zoom_out = QToolButton()
@@ -1029,14 +1115,6 @@ class DocumentEditor(QWidget):
         self.zoom_slider.setFixedWidth(85)
         self.zoom_slider.setToolTip("Zoom Slider (50% - 200%)")
         self.zoom_slider.valueChanged.connect(self._on_slider_zoom_changed)
-        info_layout.addWidget(self.zoom_slider)
-
-        self.btn_zoom_in = QToolButton()
-        self.btn_zoom_in.setFixedSize(24, 24)
-        self.btn_zoom_in.setToolTip("Zoom In (Ctrl++)")
-        self.btn_zoom_in.setAccessibleName("Zoom in")
-        self.btn_zoom_in.clicked.connect(self.zoom_in)
-        info_layout.addWidget(self.btn_zoom_in)
 
         # Clickable Zoom Percentage Button (with preset popup menu)
         self.btn_zoom_pct = QPushButton("100%")
@@ -1045,8 +1123,20 @@ class DocumentEditor(QWidget):
         self.btn_zoom_pct.setToolTip("Click for Zoom Presets or Reset (Ctrl+0)")
         self.zoom_menu = QMenu(self)
         self._build_zoom_menu()
+        slider_action = QWidgetAction(self.zoom_menu)
+        slider_action.setText("Zoom Slider")
+        slider_action.setDefaultWidget(self.zoom_slider)
+        self.zoom_menu.addSeparator()
+        self.zoom_menu.addAction(slider_action)
         self.btn_zoom_pct.setMenu(self.zoom_menu)
         info_layout.addWidget(self.btn_zoom_pct)
+
+        self.btn_zoom_in = QToolButton()
+        self.btn_zoom_in.setFixedSize(24, 24)
+        self.btn_zoom_in.setToolTip("Zoom In (Ctrl++)")
+        self.btn_zoom_in.setAccessibleName("Zoom in")
+        self.btn_zoom_in.clicked.connect(self.zoom_in)
+        info_layout.addWidget(self.btn_zoom_in)
 
         main_layout.addWidget(self.info_bar)
 
@@ -1058,6 +1148,20 @@ class DocumentEditor(QWidget):
     def set_show_dots(self, show: bool):
         if hasattr(self, "canvas_view") and self.canvas_view:
             self.canvas_view.set_show_dots(show)
+
+    def set_page_settings_control(self, button: QWidget):
+        """Replace the static page-size status text with its compact settings control."""
+        index = self.info_layout.indexOf(self.lbl_page_size)
+        if index < 0:
+            return
+        self.info_layout.removeWidget(self.lbl_page_size)
+        self.lbl_page_size.hide()
+        button.setParent(self.info_bar)
+        self.info_layout.insertWidget(index, button)
+        self.btn_page_settings = button
+        self.btn_page_size_control = button.findChild(QToolButton, "btnPageSetup")
+        if self.btn_page_size_control is not None:
+            self.btn_page_size_control.setText(self.current_page_size)
 
     def set_theme(self, theme: str):
         """Propagates theme changes to canvas, card, editor, bubble, and info bar using design tokens."""
@@ -1074,13 +1178,18 @@ class DocumentEditor(QWidget):
         self.info_bar.setStyleSheet(f"""
             QWidget#editorInfoBar {{
                 background-color: {tokens.bg_surface};
-                border-top: 1px solid {tokens.border_medium};
             }}
         """)
         self.lbl_stats.setStyleSheet(f"color: {tokens.text_muted}; font-size: 11px; background: transparent;")
-        self.lbl_page_info.setStyleSheet(f"color: {tokens.text_muted}; font-size: 11px; margin-right: 14px; background: transparent;")
+        self.lbl_doc_name.setIcon(get_fa_icon("file", theme, 15))
+        self.lbl_doc_name.setIconSize(QSize(15, 15))
+        self.lbl_doc_name.setStyleSheet(f"QToolButton {{ color: {tokens.text_primary}; font-size: 11px; font-weight: 600; border: none; background: transparent; padding: 2px 4px; }}")
+        for label in (self.lbl_page_size, self.lbl_margins):
+            label.setStyleSheet(f"color: {tokens.text_secondary}; font-size: 11px; background: transparent;")
+        self.lbl_page_info.setStyleSheet(f"QToolButton {{ color: {tokens.text_secondary}; font-size: 11px; background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 3px 7px; }} QToolButton:hover {{ color: {tokens.text_primary}; background: {tokens.bg_surface_hover}; border-color: {tokens.border_medium}; }}")
         self.lbl_status.setStyleSheet(f"color: {tokens.success}; font-size: 11px; font-weight: 500; background: transparent;")
-        self.sep.setStyleSheet(f"background-color: {tokens.border_medium}; margin: 4px 8px; border: none;")
+        for separator in (self.sep_doc_name, self.sep_page_size, self.sep_margins, self.sep_page_status, self.sep_status, self.sep_zoom):
+            separator.setStyleSheet(f"background-color: {tokens.border_medium}; margin: 4px 8px; border: none;")
 
         self.btn_zoom_out.setIcon(get_fa_icon("minus", theme, 12))
         self.btn_zoom_out.setIconSize(QSize(12, 12))
@@ -1106,6 +1215,7 @@ class DocumentEditor(QWidget):
         """
         self.btn_zoom_out.setStyleSheet(btn_tool_style)
         self.btn_zoom_in.setStyleSheet(btn_tool_style)
+        self.zoom_slider.setStyleSheet(f"QSlider::groove:horizontal {{ height: 4px; background: {tokens.border_medium}; border-radius: 2px; }} QSlider::sub-page:horizontal {{ background: {tokens.action_primary_bg}; border-radius: 2px; }} QSlider::handle:horizontal {{ width: 12px; margin: -5px 0; border-radius: 6px; background: {tokens.action_primary_bg}; }}")
 
         self.btn_zoom_pct.setStyleSheet(f"""
             QPushButton {{
@@ -1711,6 +1821,11 @@ class DocumentEditor(QWidget):
         self.zoom_menu.clear()
         act_actual = self.zoom_menu.addAction("Actual Size (100%)")
         act_actual.triggered.connect(self.reset_zoom)
+        self.zoom_menu.addSeparator()
+        for percent in (50, 75, 90, 100, 110, 125, 150, 175, 200):
+            action = self.zoom_menu.addAction(f"{percent}%")
+            action.triggered.connect(lambda checked=False, value=percent: self.set_zoom(value))
+        self.zoom_menu.addSeparator()
         act_fit_w = self.zoom_menu.addAction("Fit to Width")
         act_fit_w.triggered.connect(self.fit_to_width)
         act_fit_p = self.zoom_menu.addAction("Fit to Page")
@@ -1728,18 +1843,61 @@ class DocumentEditor(QWidget):
         self._update_page_info()
 
     def set_margins(self, top_mm: int, bottom_mm: int, left_mm: int, right_mm: int):
+        previous = self.current_margins_mm
         self.current_margins_mm = (top_mm, bottom_mm, left_mm, right_mm)
         self._update_card_geometry()
         self._refresh_pages_model()
         self._do_check_auto_overflow()
         self._update_page_info()
+        self.page_card.update()
 
+    def get_page_border(self) -> dict | None:
+        return self.current_page_border.copy() if self.current_page_border else None
+
+    def get_active_border(self) -> dict | None:
+        if self._preview_page_border is not None:
+            return self._preview_page_border
+        return self.current_page_border
+
+    def preview_page_border(self, config: dict | None):
+        self._preview_page_border = config.copy() if config else None
+        if hasattr(self, "page_card") and self.page_card:
+            self.page_card.update()
+
+    def set_page_border(self, config: dict | None):
+        self._preview_page_border = None
+        self.current_page_border = config.copy() if config else None
+        if hasattr(self, "page_card") and self.page_card:
+            self.page_card.update()
+        self.note_modified.emit()
+
+    def reset_page_border(self):
+        self._preview_page_border = None
+        self.current_page_border = None
+        if hasattr(self, "page_card") and self.page_card:
+            self.page_card.update()
+        self.note_modified.emit()
+
+    def clear_page_border(self):
+        self._preview_page_border = None
+        self.current_page_border = None
+        if hasattr(self, "page_card") and self.page_card:
+            self.page_card.update()
     def _update_page_info(self):
-        _, _, l, _ = self.current_margins_mm
-        margin_label = "Normal" if l == 25 else ("Narrow" if l == 13 else ("Wide" if l == 50 else f"{l}mm"))
+        margins = tuple(self.current_margins_mm)
+        margin_label = {
+            (25, 25, 25, 25): "Normal",
+            (13, 13, 13, 13): "Narrow",
+            (25, 25, 19, 19): "Moderate",
+            (25, 25, 50, 50): "Wide",
+        }.get(margins, "Custom")
         page_count = len(getattr(self, "pages", [])) or 1
         current_page = self._current_page_number() if hasattr(self, "text_edit") else 1
-        self.lbl_page_info.setText(f"{self.current_page_size}  |  {margin_label} Margins  |  Page {current_page} of {page_count}")
+        self.lbl_page_size.setText(self.current_page_size)
+        if getattr(self, "btn_page_size_control", None) is not None:
+            self.btn_page_size_control.setText(self.current_page_size)
+        self.lbl_margins.setText(f"{margin_label} Margins")
+        self.lbl_page_info.setText(f"Page {current_page} of {page_count}")
 
     def _trigger_copilot(self):
         cursor = self.text_edit.textCursor()
@@ -1749,6 +1907,10 @@ class DocumentEditor(QWidget):
 
     def _on_content_changed(self):
         self._update_stats()
+        if hasattr(self, "lbl_doc_name"):
+            name = self.get_title()
+            self.lbl_doc_name.setText(name)
+            self.lbl_doc_name.setToolTip(name)
         tokens = get_tokens(self._current_theme)
         self.lbl_status.setText("Unsaved changes...")
         self.lbl_status.setStyleSheet(f"color: {tokens.warning}; font-size: 11px;")
@@ -1768,6 +1930,9 @@ class DocumentEditor(QWidget):
         self._suspend_modified = True
         self.blockSignals(True)
         self.title_input.setText(title)
+        if hasattr(self, "lbl_doc_name"):
+            self.lbl_doc_name.setText(title or "Skynotes")
+            self.lbl_doc_name.setToolTip(title or "Skynotes")
         theme = getattr(self, "_current_theme", config.get("theme", "dark"))
         cleaned_html = clean_html_backgrounds(html_content, theme)
         self.text_edit.setHtml(sanitize_rich_html(cleaned_html))
@@ -1849,10 +2014,11 @@ class DocumentEditor(QWidget):
 
     def set_saved_status(self, text: str = "Saved"):
         tokens = get_tokens(self._current_theme)
-        self.lbl_status.setText(text)
         if text.startswith("Saved"):
+            self.lbl_status.setText(f"✓  {text}")
             self.lbl_status.setStyleSheet(f"color: {tokens.success}; font-size: 11px; font-weight: 500;")
         else:
+            self.lbl_status.setText(text)
             self.lbl_status.setStyleSheet(f"color: {tokens.warning}; font-size: 11px;")
 
     def get_document(self) -> QTextDocument:

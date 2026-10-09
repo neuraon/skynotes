@@ -8,6 +8,7 @@ Zero external pip dependency required; built directly with PyQt6.
 from typing import Optional, Tuple
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QFont
 from PyQt6.QtCore import Qt, QSize, QByteArray, QRectF, QPointF
+from app.ui.style import get_tokens
 
 try:
     from PyQt6.QtSvg import QSvgRenderer
@@ -43,7 +44,6 @@ FA_ICONS = {
     "code": ("0 0 640 512", "M392.8 1.2c-17-4.9-34.7 5-39.6 22l-128 448c-4.9 17 5 34.7 22 39.6s34.7-5 39.6-22l128-448c4.9-17-5-34.7-22-39.6zm74.5 218.1l83.9 83.9c12.5 12.5 12.5 32.8 0 45.3l-83.9 83.9c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l61.3-61.3-61.3-61.3c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0zm-294.6 0c12.5-12.5 32.8-12.5 45.3 0s12.5 32.8 0 45.3L156.7 326l61.3 61.3c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0l-83.9-83.9c-12.5-12.5-12.5-32.8 0-45.3l83.9-83.9z"),
     "minus": ("0 0 448 512", "M432 256c0 17.7-14.3 32-32 32L48 288c-17.7 0-32-14.3-32-32s14.3-32 32-32l352 0c17.7 0 32 14.3 32 32z"),
     "calendar": ("0 0 448 512", "M128 0c17.7 0 32 14.3 32 32l0 32 128 0 0-32c0-17.7 14.3-32 32-32s32 14.3 32 32l0 32 32 0c35.3 0 64 28.7 64 64l0 320c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64L0 128C0 92.7 28.7 64 64 64l32 0 0-32c0-17.7 14.3-32 32-32zM48 224l352 0 0 224c0 8.8-7.2 16-16 16L64 464c-8.8 0-16-7.2-16-16l0-224z"),
-    "border_all": ("0 0 448 512", "M64 32C28.7 32 0 60.7 0 96L0 416c0 35.3 28.7 64 64 64l320 0c35.3 0 64-28.7 64-64l0-320c0-35.3-28.7-64-64-64L64 32zm0 64l128 0 0 128L64 224 64 96zm192 0l128 0 0 128-128 0 0-128zM64 288l128 0 0 128L64 416l0-128zm192 128l0-128 128 0 0 128-128 0z"),
     "folder": ("0 0 512 512", "M64 480H448c35.3 0 64-28.7 64-64V160c0-35.3-28.7-64-64-64H288L224 32H64C28.7 32 0 60.7 0 96V416c0 35.3 28.7 64 64 64z"),
     "folder_open": ("0 0 576 512", "M88.7 224l398.5 0c17 0 32.1 10.7 37.6 26.8l47.5 137.6c1.8 5.2 2.7 10.7 2.7 16.2 0 26.5-21.5 48-48 48L72 452.6c-26.5 0-48-21.5-48-48l0-276.6c0-26.5 21.5-48 48-48l112 0c14.7 0 28.6 6.7 37.8 18.2l26.2 32.8 116 0c26.5 0 48 21.5 48 48l0 45.1L88.7 224z"),
     "sparkles": ("0 0 512 512", "M32 0C19.7 0 9.2 8 5.6 19.8s2.2 24.3 12.8 30.5L78.6 86.8l36.5 60.2c6.2 10.6 18.7 17 30.5 13.4s19.8-14.1 19.8-26.4l0-32.8 60.2-36.5c10.6-6.2 17-18.7 13.4-30.5S225 0 212.7 0L32 0zM160 256c-17.7 0-32 14.3-32 32l0 160c0 17.7 14.3 32 32 32s32-14.3 32-32l0-160c0-17.7-14.3-32-32-32zm202.9-74.9c-9.4-9.4-24.6-9.4-33.9 0L241 269c-9.4 9.4-9.4 24.6 0 33.9s24.6 9.4 33.9 0l88-88c9.4-9.4 9.4-24.6 0-33.9z"),
@@ -94,6 +94,16 @@ FA_ICONS.update({
     "arrow_turn_right": ("0 0 512 512", "M502.6 278.6c12.5-12.5 12.5-32.8 0-45.3l-128-128c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L402.7 224 192 224c-53 0-96 43-96 96l0 128c0 17.7 14.3 32 32 32s32-14.3 32-32l0-128c0-17.7 14.3-32 32-32l210.7 0-73.4 73.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0l128-128z"),
     "house": ("0 0 576 512", "M575.8 255.5c0 18-15 32.1-32 32.1h-32l.7 160.2c0 17-14 32.2-32 32.2h-64c-17 0-32-15-32-32V320H192v128c0 17-15 32-32 32H96c-18 0-32-15.2-32-32.2L64.7 288H32c-18 0-32-14-32-32.1 0-9 4-17 10-24L266.4 8c7-7 15-8 22-8s15 2 21 7l256.4 224.5c6 7 10 15 10 24z"),
 })
+
+FA_ICONS["arrow_rotate_right"] = FA_ICONS["redo"]
+FA_ICONS["arrows_left_right"] = (
+    "0 0 512 512",
+    "M32 256 160 128v80h192v-80l128 128-128 128v-80H160v80L32 256z",
+)
+FA_ICONS["ellipsis"] = (
+    "0 0 512 512",
+    "M112 208a48 48 0 1 0 0 96 48 48 0 1 0 0-96zm144 0a48 48 0 1 0 0 96 48 48 0 1 0 0-96zm144 0a48 48 0 1 0 0 96 48 48 0 1 0 0-96z",
+)
 
 
 def _render_pixmap(viewbox: str, path_d: str, size: int, color_hex: str) -> QPixmap:
@@ -153,15 +163,13 @@ def get_fa_icon(
 
     viewbox, path_d = FA_ICONS[name]
 
+    tokens = get_tokens(theme)
     if custom_color:
         normal_col = custom_color
-        active_col = "#ffffff"
-    elif theme == "dark":
-        normal_col = "#cdd6f4"
-        active_col = "#ffffff"
+        active_col = custom_color
     else:
-        normal_col = "#334155"
-        active_col = "#ffffff"
+        normal_col = tokens.text_primary
+        active_col = tokens.text_primary
 
     # Multi-resolution pixmaps for crisp scaling
     icon = QIcon()
@@ -180,7 +188,7 @@ def get_fa_icon(
 def get_zoom_icon(theme: str = "dark", operation: str = "in", size: int = 16) -> QIcon:
     """Draws a magnifier with a clear plus/minus badge for zoom menu actions."""
     icon = QIcon()
-    badge_color = QColor("#4f46e5")
+    badge_color = QColor(get_tokens(theme).action_primary_bg)
     symbol_color = QColor("#ffffff")
     for dimension in (size, size * 2):
         canvas = QPixmap(dimension, dimension)
@@ -215,9 +223,9 @@ def get_list_icon(kind: str, theme: str = "dark", size: int = 16) -> QIcon:
     if kind not in {"bullet", "number", "check", "alpha"}:
         return QIcon()
 
-    normal = "#cdd6f4" if theme == "dark" else "#334155"
+    normal = get_tokens(theme).text_primary
     icon = QIcon()
-    for icon_color, state in ((normal, QIcon.State.Off), ("#ffffff", QIcon.State.On)):
+    for icon_color, state in ((normal, QIcon.State.Off), (normal, QIcon.State.On)):
         for dimension in (size, size * 2):
             pixmap = QPixmap(dimension, dimension)
             pixmap.fill(Qt.GlobalColor.transparent)
@@ -256,9 +264,9 @@ def get_list_icon(kind: str, theme: str = "dark", size: int = 16) -> QIcon:
 
 def get_line_spacing_icon(theme: str = "dark", size: int = 16) -> QIcon:
     """Draw the standard paragraph-spacing mark: text lines with a vertical arrow."""
-    normal = "#cdd6f4" if theme == "dark" else "#334155"
+    normal = get_tokens(theme).text_primary
     icon = QIcon()
-    for icon_color, state in ((normal, QIcon.State.Off), ("#ffffff", QIcon.State.On)):
+    for icon_color, state in ((normal, QIcon.State.Off), (normal, QIcon.State.On)):
         for dimension in (size, size * 2):
             pixmap = QPixmap(dimension, dimension)
             pixmap.fill(Qt.GlobalColor.transparent)
@@ -284,13 +292,10 @@ def get_line_spacing_icon(theme: str = "dark", size: int = 16) -> QIcon:
 
 def get_text_case_icon(theme: str = "dark", size: int = 16, custom_color: Optional[str] = None) -> QIcon:
     """Draws the standard typographic Change Case (Aa) icon matching toolbar icon styling."""
-    if custom_color:
-        normal = custom_color
-    else:
-        normal = "#cdd6f4" if theme == "dark" else "#334155"
+    normal = custom_color or get_tokens(theme).text_primary
 
     icon = QIcon()
-    for icon_color, state in ((normal, QIcon.State.Off), ("#ffffff", QIcon.State.On)):
+    for icon_color, state in ((normal, QIcon.State.Off), (normal, QIcon.State.On)):
         for dimension in (size, size * 2):
             pixmap = QPixmap(dimension, dimension)
             pixmap.fill(Qt.GlobalColor.transparent)

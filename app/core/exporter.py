@@ -1,5 +1,7 @@
-from PyQt6.QtGui import QTextDocument, QPageSize, QPageLayout
-from PyQt6.QtCore import QMarginsF
+from PyQt6.QtGui import (
+    QTextDocument, QPageSize, QPageLayout, QPainter, QPen, QColor, QAbstractTextDocumentLayout
+)
+from PyQt6.QtCore import QMarginsF, QRectF, Qt
 from PyQt6.QtPrintSupport import QPrinter
 
 
@@ -7,13 +9,48 @@ class Exporter:
     """Handles exporting notes and rich documents to PDF, HTML, and Markdown."""
 
     @staticmethod
+    def _draw_pdf_border(painter: QPainter, rect: QRectF, border_config: dict, resolution: int):
+        if not border_config or not border_config.get("enabled", True) or not border_config.get("all_sides", True):
+            return
+        style = border_config.get("style", "solid").lower()
+        color = QColor(border_config.get("color", "#000000"))
+        scale = resolution / 96.0
+
+        painter.save()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        if style == "dotted":
+            pen = QPen(color, max(1.0, 1.5 * scale), Qt.PenStyle.DotLine)
+            painter.setPen(pen)
+            painter.drawRect(rect)
+        elif style == "dashed":
+            pen = QPen(color, max(1.0, 1.5 * scale), Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            painter.drawRect(rect)
+        elif style == "double":
+            pen = QPen(color, max(1.0, 1.0 * scale), Qt.PenStyle.SolidLine)
+            painter.setPen(pen)
+            painter.drawRect(rect)
+            gap = 3.0 * scale
+            inner = rect.adjusted(gap, gap, -gap, -gap)
+            if inner.width() > 0 and inner.height() > 0:
+                painter.drawRect(inner)
+        else:  # solid
+            pen = QPen(color, max(1.0, 1.5 * scale), Qt.PenStyle.SolidLine)
+            painter.setPen(pen)
+            painter.drawRect(rect)
+
+        painter.restore()
+
+    @staticmethod
     def export_pdf(
         document: QTextDocument,
         file_path: str,
         page_size_name: str = "A4",
-        margins_mm: tuple = (25, 25, 25, 25)
+        margins_mm: tuple = (25, 25, 25, 25),
+        border_config: dict | None = None
     ) -> bool:
-        """Export QTextDocument to PDF format with exact A4/A5 page size and vector margins."""
+        """Export QTextDocument to PDF format with exact A4/A5 page size, vector margins, and optional border."""
         try:
             printer = QPrinter(QPrinter.PrinterMode.HighResolution)
             printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
@@ -29,7 +66,41 @@ class Exporter:
                 QPageLayout.Unit.Millimeter
             )
             printer.setPageLayout(layout)
-            document.print(printer)
+
+            has_border = bool(
+                border_config
+                and border_config.get("enabled", True)
+                and border_config.get("all_sides", True)
+            )
+
+            if not has_border:
+                document.print(printer)
+                return True
+
+            res = printer.resolution()
+            paint_rect = printer.pageLayout().paintRectPixels(res)
+            document.setPageSize(QRectF(paint_rect).size())
+
+            painter = QPainter(printer)
+            page_count = max(1, document.pageCount())
+
+            for page_num in range(page_count):
+                if page_num > 0:
+                    printer.newPage()
+
+                w = painter.window().width()
+                h = painter.window().height()
+                rect = QRectF(0, 0, w, h)
+                Exporter._draw_pdf_border(painter, rect, border_config, res)
+
+                painter.save()
+                painter.translate(0, -page_num * h)
+                ctx = QAbstractTextDocumentLayout.PaintContext()
+                ctx.clip = QRectF(0, page_num * h, w, h)
+                document.documentLayout().draw(painter, ctx)
+                painter.restore()
+
+            painter.end()
             return True
         except Exception as e:
             print(f"[Exporter] Failed to export PDF: {e}")
