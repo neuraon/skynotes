@@ -90,8 +90,24 @@ class Exporter:
 
                 w = painter.window().width()
                 h = painter.window().height()
-                rect = QRectF(0, 0, w, h)
-                Exporter._draw_pdf_border(painter, rect, border_config, res)
+
+                pos_mode = border_config.get("position", "page_edge")
+                dist_mm = float(border_config.get("distance_mm", 10.0 if pos_mode == "page_edge" else 2.0))
+                page_w_mm = 148.0 if page_size_name == "A5" else 210.0
+                page_h_mm = 210.0 if page_size_name == "A5" else 297.0
+                mm_to_px = res / 25.4
+
+                if pos_mode == "text_area":
+                    offset_px = dist_mm * mm_to_px
+                    border_rect = QRectF(0, 0, w, h).adjusted(-offset_px, -offset_px, offset_px, offset_px)
+                else:
+                    bx = -left * mm_to_px + dist_mm * mm_to_px
+                    by = -top * mm_to_px + dist_mm * mm_to_px
+                    bw = (page_w_mm - 2 * dist_mm) * mm_to_px
+                    bh = (page_h_mm - 2 * dist_mm) * mm_to_px
+                    border_rect = QRectF(bx, by, bw, bh)
+
+                Exporter._draw_pdf_border(painter, border_rect, border_config, res)
 
                 painter.save()
                 painter.translate(0, -page_num * h)

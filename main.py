@@ -1,12 +1,27 @@
 import sys
 from pathlib import Path
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QIcon
-from app.ui.main_window import MainWindow
+
+# Ensure root workspace is in sys.path
+PROJECT_ROOT = Path(__file__).resolve().parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 
 def main():
+    try:
+        from PyQt6.QtWidgets import QApplication
+        from PyQt6.QtCore import Qt, QTimer, qInstallMessageHandler
+        from PyQt6.QtGui import QIcon, QFont
+        from app.ui.main_window import MainWindow
+    except ImportError:
+        # If launched with an interpreter that lacks PyQt6, re-launch using local venv
+        venv_python = PROJECT_ROOT / "venv" / "Scripts" / "python.exe"
+        if venv_python.is_file() and Path(sys.executable).resolve() != venv_python.resolve():
+            import subprocess
+            result = subprocess.run([str(venv_python), str(Path(__file__).resolve())] + sys.argv[1:])
+            sys.exit(result.returncode)
+        raise
+
     # Setup High DPI attributes for crisp display on 4K/retina screens
     if hasattr(Qt.ApplicationAttribute, "AA_EnableHighDpiScaling"):
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_EnableHighDpiScaling, True)
@@ -16,7 +31,16 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("SkyNotes by Neuraon")
     app.setOrganizationName("Neuraon")
-    icon_path = Path(__file__).resolve().parent / "app" / "ui" / "assets" / "skynotes-app-icon.ico"
+    app.setFont(QFont("Segoe UI", 10))
+
+    def _qt_message_handler(_mode, _context, message):
+        if message == "QFont::setPointSize: Point size <= 0 (-1), must be greater than 0":
+            return
+        print(message)
+
+    qInstallMessageHandler(_qt_message_handler)
+
+    icon_path = PROJECT_ROOT / "app" / "ui" / "assets" / "skynotes-app-icon.ico"
     if not icon_path.is_file():
         icon_path = icon_path.with_suffix(".png")
     app.setWindowIcon(QIcon(str(icon_path)))

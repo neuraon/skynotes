@@ -12,6 +12,7 @@ DEFAULT_CONFIG = {
     "temperature": 0.7,
     "ai_writing_style": "match_document",
     "ai_response_length": "balanced",
+    "restore_model_on_startup": False,
     "auto_save_interval": 5000,  # 5 seconds (milliseconds)
     "show_canvas_dots": False,  # Clean solid desk background by default
     "word_suggestions": True,

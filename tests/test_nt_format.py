@@ -81,6 +81,26 @@ class NTFormatTests(unittest.TestCase):
         self.assertNotIn("javascript:", loaded.html.lower())
         self.assertIn("ok", loaded.html)
 
+    def test_invalid_page_border_is_rejected(self):
+        with self.assertRaises(NTFormatError):
+            save_nt(
+                self.root / "bad_border.nt",
+                NTDocument(
+                    "Bad Border",
+                    "<p>content</p>",
+                    page_border={"enabled": True, "style": "solid", "color": "#000000", "all_sides": True, "width": "invalid"},
+                ),
+            )
+
+        path = self.root / "bad_border_open.nt"
+        with zipfile.ZipFile(path, "w") as package:
+            package.writestr("mimetype", MIMETYPE, compress_type=zipfile.ZIP_STORED)
+            package.writestr("nt/manifest.json", json.dumps({"format": FORMAT_ID, "version": 1, "document": "nt/document.html", "metadata": "nt/metadata.json"}))
+            package.writestr("nt/metadata.json", json.dumps({"title": "Bad", "page": {"size": "A4", "margins_mm": [25, 25, 25, 25], "border": {"enabled": True, "style": "solid", "color": "#000000", "all_sides": True, "width": "invalid"}}}))
+            package.writestr("nt/document.html", "<p>safe</p>")
+        with self.assertRaises(NTFormatError):
+            load_nt(path)
+
     def test_failed_replace_keeps_previous_valid_document(self):
         path = save_nt(self.root / "stable.nt", NTDocument("Original", "<p>original</p>"))
         previous_bytes = path.read_bytes()

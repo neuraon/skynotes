@@ -38,9 +38,11 @@ class PageBorderTests(unittest.TestCase):
 
     def test_page_border_dialog_defaults_and_preview(self):
         dialog = PageBorderDialog(initial_border=None)
-        # Default border pattern is solid, color is #000000, all four sides checked
+        # Default border pattern is solid, color is #000000, position is page_edge, distance is 10.0 mm
         self.assertEqual(dialog.style, "solid")
         self.assertEqual(dialog.color, "#000000")
+        self.assertEqual(dialog.position, "page_edge")
+        self.assertEqual(dialog.distance_mm, 10.0)
         self.assertTrue(dialog.chk_all_sides.isChecked())
 
         cfg = dialog.get_border_config()
@@ -48,6 +50,8 @@ class PageBorderTests(unittest.TestCase):
         self.assertTrue(cfg["enabled"])
         self.assertEqual(cfg["style"], "solid")
         self.assertEqual(cfg["color"], "#000000")
+        self.assertEqual(cfg["position"], "page_edge")
+        self.assertEqual(cfg["distance_mm"], 10.0)
         self.assertTrue(cfg["all_sides"])
 
         # Test live preview emission on pattern selection
@@ -109,7 +113,7 @@ class PageBorderTests(unittest.TestCase):
         self.assertIsNone(editor.get_page_border())
         self.assertIsNone(editor.get_active_border())
 
-    def test_border_rendering_aligned_with_margins(self):
+    def test_border_rendering_page_edge_independent_of_margins(self):
         editor = DocumentEditor()
         editor.current_page_size = "A4"
         editor.set_margins(25, 25, 25, 25)
@@ -118,24 +122,36 @@ class PageBorderTests(unittest.TestCase):
             "enabled": True,
             "style": "solid",
             "color": "#000000",
+            "position": "page_edge",
+            "distance_mm": 10.0,
             "all_sides": True,
             "width": 1.5
         }
         editor.set_page_border(border_cfg)
 
-        px_per_mm = 96.0 / 25.4
-        left_px = max(10, int(round(25 * px_per_mm)))
-        top_px = max(10, int(round(25 * px_per_mm)))
-        right_px = max(10, int(round(25 * px_per_mm)))
-        bottom_px = max(10, int(round(25 * px_per_mm)))
-
-        card = editor.page_card
-        self.assertTrue(hasattr(card, "_draw_page_border"))
-
-        # Test changing margins updates border rectangle dimensions
+        # In page_edge mode, changing margins does not alter the border distance
         editor.set_margins(13, 13, 13, 13)
-        left_px_narrow = max(10, int(round(13 * px_per_mm)))
-        self.assertNotEqual(left_px, left_px_narrow)
+        active = editor.get_active_border()
+        self.assertEqual(active["position"], "page_edge")
+        self.assertEqual(active["distance_mm"], 10.0)
+
+    def test_border_rendering_text_area_follows_margins(self):
+        editor = DocumentEditor()
+        editor.current_page_size = "A4"
+        editor.set_margins(25, 25, 25, 25)
+
+        border_cfg = {
+            "enabled": True,
+            "style": "solid",
+            "color": "#000000",
+            "position": "text_area",
+            "distance_mm": 2.0,
+            "all_sides": True,
+            "width": 1.5
+        }
+        editor.set_page_border(border_cfg)
+        active = editor.get_active_border()
+        self.assertEqual(active["position"], "text_area")
 
     def test_pdf_export_with_border(self):
         doc = QTextDocument()
@@ -165,6 +181,8 @@ class PageBorderTests(unittest.TestCase):
             "enabled": True,
             "style": "dashed",
             "color": "#1E3A8A",
+            "position": "page_edge",
+            "distance_mm": 10.0,
             "all_sides": True,
             "width": 1.5
         }

@@ -1,6 +1,6 @@
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QSpinBox,
-    QPushButton, QFrame, QCheckBox, QColorDialog, QToolButton
+    QPushButton, QFrame, QCheckBox, QColorDialog, QToolButton, QComboBox
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QRectF
 from PyQt6.QtGui import QPainter, QColor, QPen, QFont
@@ -8,6 +8,15 @@ from PyQt6.QtGui import QPainter, QColor, QPen, QFont
 from app.config import config
 from app.ui.style import get_tokens
 from app.ui.icons import get_fa_icon
+
+
+def _safe_border_color(value: str | None) -> str:
+    color = QColor(value or "#000000")
+    if not color.isValid():
+        return "#000000"
+    if isinstance(value, str) and value.startswith("#") and len(value) in (4, 7):
+        return value
+    return color.name()
 
 
 class CustomMarginsDialog(QDialog):
@@ -129,7 +138,7 @@ class PatternSampleCard(QFrame):
         self.is_selected = False
         self.sample_color = "#000000"
         self.theme = theme
-        self.setFixedSize(68, 52)
+        self.setFixedSize(74, 54)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(f"Border pattern {label_text}")
 
@@ -207,18 +216,24 @@ class PageBorderDialog(QDialog):
     def __init__(self, initial_border: dict | None = None, parent=None, theme=None):
         super().__init__(parent)
         self.setWindowTitle("Page Border Setup")
-        self.setFixedWidth(340)
+        self.setFixedWidth(350)
         self.theme = theme or config.get("theme", "dark")
         self.initial_border = initial_border.copy() if initial_border else None
         self.applied = False
 
         init = initial_border or {}
         self.style = init.get("style", "solid")
-        self.color = init.get("color", "#000000")
+        self.color = _safe_border_color(init.get("color"))
+        self.position = init.get("position", "page_edge")
+        if self.position not in ("page_edge", "text_area"):
+            self.position = "page_edge"
+        default_dist = 10.0 if self.position == "page_edge" else 2.0
+        self.distance_mm = float(init.get("distance_mm", default_dist))
         self.all_sides = init.get("all_sides", True)
-        self.width_val = init.get("width", 1.5)
+        self.width_val = float(init.get("width", 1.5))
 
         self._pattern_cards: dict[str, PatternSampleCard] = {}
+        self._palette_buttons: dict[str, QToolButton] = {}
         self._init_ui()
 
     def _init_ui(self):
@@ -241,17 +256,21 @@ class PageBorderDialog(QDialog):
         layout.addLayout(header_layout)
 
         # 1. Border Pattern Selection
-        lbl_pattern = QLabel("Border Pattern")
+        lbl_pattern = QLabel("Border Style")
         lbl_pattern.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_primary};")
         layout.addWidget(lbl_pattern)
+
+        lbl_preview_hint = QLabel("Live preview appears on the document page.")
+        lbl_preview_hint.setStyleSheet(f"font-size: 11px; color: {tokens.text_secondary};")
+        layout.addWidget(lbl_preview_hint)
 
         pattern_row = QHBoxLayout()
         pattern_row.setSpacing(8)
         patterns = [
-            ("solid", "Solid"),
-            ("dotted", "Dotted"),
-            ("dashed", "Dashed"),
-            ("double", "Double"),
+            ("solid", "Full line"),
+            ("dotted", "Dots"),
+            ("dashed", "Dashes"),
+            ("double", "Double line"),
         ]
         for pid, plabel in patterns:
             card = PatternSampleCard(pid, plabel, parent=self, theme=self.theme)
@@ -270,16 +289,7 @@ class PageBorderDialog(QDialog):
         color_row = QHBoxLayout()
         color_row.setSpacing(6)
 
-        # Current color swatch
-        self.btn_current_color = QToolButton()
-        self.btn_current_color.setFixedSize(30, 26)
-        self.btn_current_color.setToolTip("Custom Color...")
-        self.btn_current_color.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_current_color.clicked.connect(self._pick_custom_color)
-        self._update_current_color_swatch()
-        color_row.addWidget(self.btn_current_color)
-
-        # Quick color palette buttons
+        # Color palette buttons
         palette = [
             ("#000000", "Black (Default)"),
             ("#374151", "Charcoal"),
@@ -288,33 +298,59 @@ class PageBorderDialog(QDialog):
             ("#2563EB", "Blue"),
             ("#DC2626", "Crimson"),
         ]
+        self._palette_buttons = {}
         for hex_code, name in palette:
             btn_pal = QToolButton()
-            btn_pal.setFixedSize(24, 24)
+            btn_pal.setFixedSize(26, 26)
             btn_pal.setToolTip(name)
             btn_pal.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_pal.setStyleSheet(f"""
-                QToolButton {{
-                    background-color: {hex_code};
-                    border: 1px solid {tokens.border_medium};
-                    border-radius: 3px;
-                }}
-                QToolButton:hover {{
-                    border: 2px solid {tokens.accent};
-                }}
-            """)
             btn_pal.clicked.connect(lambda checked=False, c=hex_code: self._set_color(c))
+            self._palette_buttons[hex_code.upper()] = btn_pal
             color_row.addWidget(btn_pal)
 
-        btn_more_color = QPushButton("Custom...")
-        btn_more_color.setFixedHeight(26)
-        btn_more_color.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_more_color.clicked.connect(self._pick_custom_color)
-        color_row.addWidget(btn_more_color)
+        self.btn_custom_color = QPushButton("Custom…")
+        self.btn_custom_color.setFixedHeight(26)
+        self.btn_custom_color.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_custom_color.clicked.connect(self._pick_custom_color)
+        color_row.addWidget(self.btn_custom_color)
+
         color_row.addStretch()
         layout.addLayout(color_row)
+        self._update_palette_swatches()
 
-        # 3. Page-Side Selection: Single checkbox "All four sides", enabled by default
+        # 3. Position & Inset Distance Selection
+        lbl_pos = QLabel("Border Position & Inset")
+        lbl_pos.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_primary};")
+        layout.addWidget(lbl_pos)
+
+        pos_row = QHBoxLayout()
+        pos_row.setSpacing(6)
+
+        lbl_measure = QLabel("Measure from:")
+        lbl_measure.setStyleSheet(f"font-size: 11px; color: {tokens.text_secondary};")
+        pos_row.addWidget(lbl_measure)
+
+        self.combo_position = QComboBox()
+        self.combo_position.addItem("Page edge", "page_edge")
+        self.combo_position.addItem("Text area", "text_area")
+        self.combo_position.setCurrentIndex(0 if self.position == "page_edge" else 1)
+        self.combo_position.currentIndexChanged.connect(self._on_position_changed)
+        pos_row.addWidget(self.combo_position, 1)
+
+        lbl_dist = QLabel("Distance:")
+        lbl_dist.setStyleSheet(f"font-size: 11px; color: {tokens.text_secondary};")
+        pos_row.addWidget(lbl_dist)
+
+        self.spin_distance = QSpinBox()
+        self.spin_distance.setRange(1, 50)
+        self.spin_distance.setValue(int(round(self.distance_mm)))
+        self.spin_distance.setSuffix(" mm")
+        self.spin_distance.valueChanged.connect(self._on_distance_changed)
+        pos_row.addWidget(self.spin_distance)
+
+        layout.addLayout(pos_row)
+
+        # 4. Page-Side Selection: Single checkbox "All four sides", enabled by default
         self.chk_all_sides = QCheckBox("All four sides")
         self.chk_all_sides.setStyleSheet(f"font-size: 12px; color: {tokens.text_primary};")
         self.chk_all_sides.setChecked(self.all_sides)
@@ -350,18 +386,22 @@ class PageBorderDialog(QDialog):
 
         layout.addLayout(btn_box)
 
-    def _update_current_color_swatch(self):
+    def _update_palette_swatches(self):
         tokens = get_tokens(self.theme)
-        self.btn_current_color.setStyleSheet(f"""
-            QToolButton {{
-                background-color: {self.color};
-                border: 2px solid {tokens.accent if self.color == '#000000' else tokens.border_medium};
-                border-radius: 4px;
-            }}
-            QToolButton:hover {{
-                border-color: {tokens.accent};
-            }}
-        """)
+        current_upper = (self.color or "").upper()
+        for hex_code, btn in getattr(self, "_palette_buttons", {}).items():
+            is_active = (hex_code == current_upper)
+            border_css = f"2px solid {tokens.accent}" if is_active else f"1px solid {tokens.border_medium}"
+            btn.setStyleSheet(f"""
+                QToolButton {{
+                    background-color: {hex_code};
+                    border: {border_css};
+                    border-radius: 4px;
+                }}
+                QToolButton:hover {{
+                    border: 2px solid {tokens.accent};
+                }}
+            """)
 
     def _on_pattern_selected(self, style_id: str):
         self.style = style_id
@@ -370,8 +410,8 @@ class PageBorderDialog(QDialog):
         self._emit_preview()
 
     def _set_color(self, hex_code: str):
-        self.color = hex_code
-        self._update_current_color_swatch()
+        self.color = _safe_border_color(hex_code)
+        self._update_palette_swatches()
         for card in self._pattern_cards.values():
             card.set_sample_color(self.color)
         self._emit_preview()
@@ -380,6 +420,21 @@ class PageBorderDialog(QDialog):
         col = QColorDialog.getColor(QColor(self.color), self, "Select Border Color")
         if col.isValid():
             self._set_color(col.name())
+
+    def _on_position_changed(self, index: int):
+        new_pos = self.combo_position.currentData()
+        if new_pos != self.position:
+            self.position = new_pos
+            if self.position == "text_area" and self.spin_distance.value() == 10:
+                self.spin_distance.setValue(2)
+            elif self.position == "page_edge" and self.spin_distance.value() == 2:
+                self.spin_distance.setValue(10)
+            self.distance_mm = float(self.spin_distance.value())
+            self._emit_preview()
+
+    def _on_distance_changed(self, val: int):
+        self.distance_mm = float(val)
+        self._emit_preview()
 
     def _on_sides_toggled(self, checked: bool):
         self.all_sides = checked
@@ -411,6 +466,8 @@ class PageBorderDialog(QDialog):
             "enabled": True,
             "style": self.style,
             "color": self.color,
+            "position": self.position,
+            "distance_mm": self.distance_mm,
             "all_sides": True,
             "width": self.width_val
         }
@@ -424,4 +481,6 @@ class PageBorderDialog(QDialog):
             self.lbl_icon.setPixmap(get_fa_icon("square", self.theme, 16).pixmap(16, 16))
         for card in self._pattern_cards.values():
             card.set_theme(theme)
-        self._update_current_color_swatch()
+        self._update_palette_swatches()
+
+    _update_current_color_swatch = _update_palette_swatches

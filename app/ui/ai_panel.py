@@ -3,7 +3,7 @@ import re
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QPlainTextEdit, QTextEdit, QTextBrowser, QFrame, QMessageBox, QGridLayout, QMenu,
-    QApplication
+    QApplication, QSizePolicy
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QSize
 from PyQt6.QtGui import QTextCursor, QKeyEvent, QInputMethodEvent
@@ -221,36 +221,53 @@ class AIPanel(QFrame):
         self.chat_display.setAccessibleName("Skynotes AI conversation")
         layout.addWidget(self.chat_display)
 
-        # Response Action Buttons (Insert, Replace, Copy)
-        btn_action_row = QHBoxLayout()
-        btn_action_row.setSpacing(4)
+        # Response Action Buttons Layout:
+        # [             Insert             ]
+        # [     Replace     ][   Try Again   ]
+        self.response_actions_widget = QWidget()
+        action_layout = QVBoxLayout(self.response_actions_widget)
+        action_layout.setContentsMargins(0, 0, 0, 0)
+        action_layout.setSpacing(6)
 
         self.btn_insert = QPushButton("Insert")
+        self.btn_insert.setObjectName("primaryButton")
         self.btn_insert.setToolTip("Insert the response at the captured cursor position")
         self.btn_insert.setEnabled(False)
+        self.btn_insert.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_insert.setFixedHeight(36)
         self.btn_insert.clicked.connect(self._insert_response_into_note)
-        btn_action_row.addWidget(self.btn_insert)
+        action_layout.addWidget(self.btn_insert)
+
+        sub_row = QHBoxLayout()
+        sub_row.setContentsMargins(0, 0, 0, 0)
+        sub_row.setSpacing(6)
 
         self.btn_replace = QPushButton("Replace")
+        self.btn_replace.setObjectName("secondaryButton")
         self.btn_replace.setToolTip("Replace exactly the selection used for this request")
         self.btn_replace.setEnabled(False)
+        self.btn_replace.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_replace.setFixedHeight(28)
         self.btn_replace.clicked.connect(self._replace_selection_in_note)
-        btn_action_row.addWidget(self.btn_replace)
-
-        self.btn_copy = QPushButton("Copy")
-        self.btn_copy.setToolTip("Copy response to clipboard")
-        self.btn_copy.setEnabled(False)
-        self.btn_copy.clicked.connect(self._copy_response)
-        btn_action_row.addWidget(self.btn_copy)
+        sub_row.addWidget(self.btn_replace, 1)
 
         self.btn_retry = QPushButton("Try Again")
-        self.btn_retry.setIcon(get_fa_icon("redo", self._current_theme, 14))
+        self.btn_retry.setObjectName("secondaryButton")
         self.btn_retry.setToolTip("Retry the last request")
-        self.btn_retry.hide()
+        self.btn_retry.setEnabled(False)
+        self.btn_retry.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_retry.setFixedHeight(28)
         self.btn_retry.clicked.connect(self._retry_last_request)
-        btn_action_row.addWidget(self.btn_retry)
+        sub_row.addWidget(self.btn_retry, 1)
 
-        layout.addLayout(btn_action_row)
+        action_layout.addLayout(sub_row)
+        layout.addWidget(self.response_actions_widget)
+
+        # Retained for backwards compatibility with external references
+        self.btn_copy = QPushButton("Copy")
+        self.btn_copy.setEnabled(False)
+        self.btn_copy.clicked.connect(self._copy_response)
+        self.btn_copy.hide()
 
         # User Input Box
         self.txt_input = AIComposer()
@@ -322,20 +339,21 @@ class AIPanel(QFrame):
             button.setIconSize(QSize(14, 14))
             self._apply_action_button_alignment(button)
 
-        self.btn_insert.setFixedHeight(32)
-        self.btn_insert.setIcon(get_fa_icon("arrow_down", theme, 16))
-        self.btn_insert.setIconSize(QSize(16, 16))
+        self.btn_insert.setFixedHeight(36)
+        self.btn_insert.setIcon(get_fa_icon("arrow_down", theme, 14, custom_color=tokens.action_primary_text))
+        self.btn_insert.setIconSize(QSize(14, 14))
 
-        self.btn_replace.setFixedHeight(32)
-        self.btn_replace.setIcon(get_fa_icon("pen", theme, 16))
-        self.btn_replace.setIconSize(QSize(16, 16))
+        self.btn_replace.setFixedHeight(28)
+        self.btn_replace.setIcon(get_fa_icon("pen", theme, 12))
+        self.btn_replace.setIconSize(QSize(12, 12))
 
-        self.btn_copy.setFixedHeight(32)
-        self.btn_copy.setIcon(get_fa_icon("copy", theme, 16))
-        self.btn_copy.setIconSize(QSize(16, 16))
+        self.btn_retry.setFixedHeight(28)
+        self.btn_retry.setIcon(get_fa_icon("redo", theme, 12))
+        self.btn_retry.setIconSize(QSize(12, 12))
 
-        self.btn_retry.setFixedHeight(32)
-        self.btn_retry.setIcon(get_fa_icon("redo", theme, 14))
+        self.btn_copy.setFixedHeight(28)
+        self.btn_copy.setIcon(get_fa_icon("copy", theme, 12))
+        self.btn_copy.setIconSize(QSize(12, 12))
 
         self.btn_stop.setFixedHeight(32)
         self.btn_stop.setIcon(get_fa_icon("square", theme, 16))
@@ -574,7 +592,7 @@ class AIPanel(QFrame):
         self._complete_conversation_turn(message, used_web=True)
         self.btn_send.setEnabled(True)
         self.btn_stop.setEnabled(False)
-        self.btn_retry.show()
+        self.btn_retry.setEnabled(bool(getattr(self, "_last_request", None)))
         self._update_send_enabled()
 
     def _on_web_search_cancelled(self):
@@ -686,7 +704,7 @@ class AIPanel(QFrame):
         self.btn_insert.setEnabled(False)
         self.btn_replace.setEnabled(False)
         self.btn_copy.setEnabled(False)
-        self.btn_retry.hide()
+        self.btn_retry.setEnabled(False)
         self.last_ai_response = ""
 
         # Launch Worker
@@ -744,9 +762,9 @@ class AIPanel(QFrame):
         self.btn_insert.setEnabled(has_resp and self._response_output == "editable_text")
         self.btn_insert.setText("Insert")
         self.btn_replace.setEnabled(has_resp and self._response_output == "editable_text" and self._target_has_selection)
-        self.btn_replace.setText("Replace Selection")
+        self.btn_replace.setText("Replace")
         self.btn_copy.setEnabled(has_resp)
-        self.btn_retry.setVisible(rejected_as_unrelated)
+        self.btn_retry.setEnabled(bool(getattr(self, "_last_request", None)))
         self._complete_conversation_turn(self.last_ai_response, used_web=self._response_used_web)
         self._response_buffered = False
         self._update_send_enabled()
@@ -761,7 +779,7 @@ class AIPanel(QFrame):
         self._complete_conversation_turn("The request failed before a response was generated.", used_web=self._response_used_web)
         self.btn_send.setEnabled(True)
         self.btn_stop.setEnabled(False)
-        self.btn_retry.show()
+        self.btn_retry.setEnabled(bool(getattr(self, "_last_request", None)))
         self._update_send_enabled()
         QTimer.singleShot(60, self._update_send_enabled)
 
@@ -784,7 +802,7 @@ class AIPanel(QFrame):
     def _retry_last_request(self):
         request = getattr(self, "_last_request", None)
         if request:
-            self.btn_retry.hide()
+            self.btn_retry.setEnabled(False)
             if request[1] == "web_answer":
                 display_prompt = request[3] if len(request) > 3 else request[0]
                 history = request[4] if len(request) > 4 else []

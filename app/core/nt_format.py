@@ -6,8 +6,10 @@ Only inert document data is stored; files are never extracted when opened.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import zipfile
@@ -22,6 +24,8 @@ MAX_HTML_BYTES = 64 * 1024 * 1024
 MAX_METADATA_BYTES = 256 * 1024
 MAX_TOTAL_BYTES = MAX_HTML_BYTES + MAX_METADATA_BYTES + 1024 * 1024
 EXPECTED = {"mimetype", "nt/manifest.json", "nt/document.html", "nt/metadata.json"}
+VALID_BORDER_STYLES = {"solid", "dotted", "dashed", "double"}
+VALID_BORDER_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
 
 
 class NTFormatError(ValueError):
@@ -41,6 +45,46 @@ class NTDocument:
     page_border: dict | None = None
     ai_context: dict | None = None
     format_version: int = CURRENT_VERSION
+
+
+def _normalize_page_border(border: dict | None) -> dict | None:
+    if border is None:
+        return None
+    if not isinstance(border, dict):
+        raise NTFormatError("The document page border settings are invalid.")
+
+    style = border.get("style", "solid")
+    color = border.get("color", "#000000")
+    enabled = bool(border.get("enabled", True))
+    all_sides = bool(border.get("all_sides", True))
+    width = border.get("width", 1.5)
+
+    if not isinstance(style, str) or style.lower() not in VALID_BORDER_STYLES:
+        raise NTFormatError("The document page border settings are invalid.")
+    if not isinstance(color, str) or not VALID_BORDER_COLOR_RE.fullmatch(color.strip()):
+        raise NTFormatError("The document page border settings are invalid.")
+    if type(enabled) is not bool or type(all_sides) is not bool:
+        raise NTFormatError("The document page border settings are invalid.")
+    if type(width) not in {int, float} or not math.isfinite(float(width)) or float(width) <= 0:
+        raise NTFormatError("The document page border settings are invalid.")
+
+    position = border.get("position", "page_edge")
+    if not isinstance(position, str) or position.lower() not in {"page_edge", "text_area"}:
+        position = "page_edge"
+
+    distance_mm = border.get("distance_mm", 10.0 if position == "page_edge" else 2.0)
+    if type(distance_mm) not in {int, float} or not math.isfinite(float(distance_mm)) or float(distance_mm) < 0:
+        distance_mm = 10.0 if position == "page_edge" else 2.0
+
+    return {
+        "enabled": enabled,
+        "style": style.lower(),
+        "color": color,
+        "all_sides": all_sides,
+        "width": float(width),
+        "position": position.lower(),
+        "distance_mm": float(distance_mm),
+    }
 
 
 def with_nt_extension(path: str | os.PathLike) -> Path:
@@ -65,16 +109,9 @@ def _document_parts(document: NTDocument):
         raise NTFormatError("Document AI context must be an object.")
     html_data = document.html.encode("utf-8")
     page_meta = {"size": document.page_size, "margins_mm": list(margins)}
-    if document.page_border and isinstance(document.page_border, dict):
-        border = document.page_border
-        if isinstance(border.get("style"), str) and isinstance(border.get("color"), str):
-            page_meta["border"] = {
-                "enabled": bool(border.get("enabled", True)),
-                "style": str(border.get("style", "solid")),
-                "color": str(border.get("color", "#000000")),
-                "all_sides": bool(border.get("all_sides", True)),
-                "width": float(border.get("width", 1.5))
-            }
+    border = _normalize_page_border(document.page_border)
+    if border is not None:
+        page_meta["border"] = border
     metadata = {
         "title": document.title,
         "page": page_meta,
@@ -189,12 +226,7 @@ def load_nt(path: str | os.PathLike) -> NTDocument:
                 raise NTFormatError("The NT document margins are invalid.")
             border_data = page.get("border")
             if border_data is not None:
-                if (not isinstance(border_data, dict)
-                        or not {"style", "color"}.issubset(set(border_data))
-                        or not set(border_data).issubset({"enabled", "style", "color", "all_sides", "width"})
-                        or border_data.get("style") not in {"solid", "dotted", "dashed", "double"}
-                        or not isinstance(border_data.get("color"), str)):
-                    raise NTFormatError("The NT document page border settings are invalid.")
+                border_data = _normalize_page_border(border_data)
             ai_context = metadata.get("ai_context", {})
             if not isinstance(ai_context, dict):
                 raise NTFormatError("The NT document AI context is invalid.")

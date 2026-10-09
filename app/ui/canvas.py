@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtGui import (
     QPainter, QColor, QPen, QTransform, QWheelEvent,
-    QMouseEvent, QResizeEvent
+    QMouseEvent, QResizeEvent, QBrush
 )
 from PyQt6.QtCore import Qt, QPoint, QPointF, QRectF, pyqtSignal
 from app.config import config
@@ -60,6 +60,9 @@ class DocumentCanvasView(QGraphicsView):
         tokens = get_tokens(theme)
         self.dot_color = QColor(tokens.canvas_dot)
         self.bg_color = QColor(tokens.bg_desk)
+        self.setBackgroundBrush(QBrush(self.bg_color))
+        self.setStyleSheet(f"background-color: {tokens.bg_desk}; border: none;")
+        self.viewport().setStyleSheet(f"background-color: {tokens.bg_desk};")
 
     def set_theme(self, theme_name: str):
         self._current_theme = theme_name

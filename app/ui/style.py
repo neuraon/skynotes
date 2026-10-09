@@ -1122,8 +1122,9 @@ QComboBox#fontSizeSpinBox::down-arrow {{
 }}
 
 /* Document Canvas & Paper Card */
-QGraphicsView#documentCanvasView {{
-    background-color: transparent;
+QGraphicsView#documentCanvasView,
+QWidget#documentEditorContainer {{
+    background-color: {t.bg_desk};
     border: none;
 }}
 

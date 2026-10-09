@@ -261,7 +261,7 @@ class RibbonBar(QToolBar):
             parent=self
         )
         self.quick_text_widget.set_editor(self.editor)
-        self.quick_text_widget.font_changed.connect(lambda f: self._set_font_family(QFont(f)))
+        self.quick_text_widget.font_changed.connect(lambda f: self._set_font_family(QFont(f, 10)))
         self.addWidget(self.quick_text_widget)
         self.font_family_combo = self.quick_text_widget
 
@@ -707,6 +707,7 @@ class RibbonBar(QToolBar):
         self.btn_border_setup = QToolButton()
         self.btn_border_setup.setObjectName("btnPageBorderSetup")
         self.btn_border_setup.setText("Border Settings…")
+        self.btn_border_setup.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.btn_border_setup.setFixedHeight(34)
         self.btn_border_setup.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_border_setup.clicked.connect(self._on_border_button_clicked)
@@ -765,6 +766,7 @@ class RibbonBar(QToolBar):
         """Applies modern Font Awesome vector icons with theme awareness to all ribbon tools."""
         if theme is None:
             theme = config.get("theme", "dark")
+        tokens = get_tokens(theme)
 
         self.btn_toggle_sidebar.setIcon(get_fa_icon("file", theme, 16))
         self.btn_toggle_sidebar.setIconSize(QSize(16, 16))
@@ -801,7 +803,7 @@ class RibbonBar(QToolBar):
             button.setIcon(QIcon())
             button.setText(label)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-            control_font = QFont(self.font())
+            control_font = QFont("Segoe UI", 12)
             control_font.setPointSize(9 if label == "abc" else 12)
             control_font.setBold(style == "bold")
             control_font.setItalic(style == "italic")
@@ -812,7 +814,7 @@ class RibbonBar(QToolBar):
         # Sub / Super
         self.btn_superscript.setIcon(QIcon())
         self.btn_superscript.setText("x²")
-        script_font = self.btn_superscript.font()
+        script_font = QFont("Segoe UI", 12)
         script_font.setPointSize(12)
         script_font.setWeight(QFont.Weight.DemiBold)
         self.btn_superscript.setFont(script_font)
@@ -906,6 +908,10 @@ class RibbonBar(QToolBar):
         self.btn_datetime.setIcon(get_fa_icon("calendar", theme, 16))
         self.btn_datetime.setIconSize(QSize(16, 16))
         self.btn_datetime.setText("")
+
+        if hasattr(self, "btn_border_setup"):
+            self.btn_border_setup.setIcon(get_fa_icon("square", theme, 14, custom_color=tokens.accent))
+            self.btn_border_setup.setIconSize(QSize(14, 14))
 
         self.btn_change_case.setText("Aa \u25be")
 
@@ -1473,7 +1479,7 @@ class RibbonBar(QToolBar):
                 self.quick_text_widget.set_font_family(fam[0])
             elif hasattr(self, "font_family_combo") and hasattr(self.font_family_combo, "setCurrentFont"):
                 self.font_family_combo.blockSignals(True)
-                self.font_family_combo.setCurrentFont(QFont(fam[0]))
+                self.font_family_combo.setCurrentFont(QFont(fam[0], 10))
                 self.font_family_combo.blockSignals(False)
 
         sz = int(fmt.fontPointSize())

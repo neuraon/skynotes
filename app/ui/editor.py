@@ -8,7 +8,7 @@ from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QUrl, QSize, QPoint, QPointF, Q
 from PyQt6.QtGui import (
     QTextOption, QTextDocument, QKeyEvent, QMouseEvent, QWheelEvent,
     QTextCharFormat, QTextCursor, QTextBlockFormat, QTextFormat,
-    QFont, QColor, QDesktopServices, QPainter, QResizeEvent
+    QFont, QColor, QDesktopServices, QPainter, QResizeEvent, QPen
 )
 from app.config import config
 from app.ui.canvas import DocumentCanvasView
@@ -930,14 +930,33 @@ class MultiPageCardWidget(QFrame):
             painter.setBrush(paper_bg)
             painter.drawRect(page_rect)
 
-            # 2. Document page border aligned with margins
+            # 2. Document page border (Page edge default with safe inset, or Text area following margins)
             if border_cfg and border_cfg.get("enabled", True) and border_cfg.get("all_sides", True):
-                border_rect = QRectF(
-                    page_rect.left() + left_px,
-                    page_rect.top() + top_px,
-                    page_rect.width() - left_px - right_px,
-                    page_rect.height() - top_px - bottom_px
-                )
+                pos_mode = border_cfg.get("position", "page_edge")
+                dist_mm = float(border_cfg.get("distance_mm", 10.0 if pos_mode == "page_edge" else 2.0))
+
+                if pos_mode == "text_area":
+                    # Follows the document's configured margins
+                    left_px = max(10, int(round((left_mm - dist_mm) * px_per_mm))) if left_mm > dist_mm else max(5, int(round(left_mm * px_per_mm)))
+                    top_px = max(10, int(round((top_mm - dist_mm) * px_per_mm))) if top_mm > dist_mm else max(5, int(round(top_mm * px_per_mm)))
+                    right_px = max(10, int(round((right_mm - dist_mm) * px_per_mm))) if right_mm > dist_mm else max(5, int(round(right_mm * px_per_mm)))
+                    bottom_px = max(10, int(round((bottom_mm - dist_mm) * px_per_mm))) if bottom_mm > dist_mm else max(5, int(round(bottom_mm * px_per_mm)))
+                    border_rect = QRectF(
+                        page_rect.left() + left_px,
+                        page_rect.top() + top_px,
+                        page_rect.width() - left_px - right_px,
+                        page_rect.height() - top_px - bottom_px
+                    )
+                else:
+                    # Page edge mode (default): independent of document text margins
+                    inset_px = max(4, int(round(dist_mm * px_per_mm)))
+                    border_rect = QRectF(
+                        page_rect.left() + inset_px,
+                        page_rect.top() + inset_px,
+                        page_rect.width() - 2 * inset_px,
+                        page_rect.height() - 2 * inset_px
+                    )
+
                 self._draw_page_border(painter, border_rect, border_cfg)
 
             # 3. Subtle page number footer watermark on bottom right of paper
@@ -1542,10 +1561,12 @@ class DocumentEditor(QWidget):
                 fmt.clearProperty(AUTO_PAGE_BREAK_SPLIT_PROPERTY)
                 fmt.clearProperty(AUTO_PAGE_BREAK_MARGIN_PROPERTY)
                 cur = QTextCursor(block)
+                cur.joinPreviousEditBlock()
                 cur.setBlockFormat(fmt)
                 if joins_split:
                     cur.movePosition(QTextCursor.MoveOperation.StartOfBlock)
                     cur.deletePreviousChar()
+                cur.endEditBlock()
             block = next_block
 
     def _do_check_auto_overflow(self):

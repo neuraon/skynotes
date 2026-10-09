@@ -73,7 +73,10 @@ class MainWindow(QMainWindow):
         if self.sidebar.notes_list.count() > 0:
             self.sidebar.select_first_note()
         self.editor.text_edit.setFocus()
-        self._restore_saved_model()
+        if config.get("restore_model_on_startup", False):
+            QTimer.singleShot(0, self._restore_saved_model)
+        else:
+            self.ai_panel.update_model_status()
 
     def _init_ui(self):
         # 1. Editor Canvas

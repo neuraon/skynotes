@@ -463,7 +463,10 @@ class FontDropdownButton(QFrame):
     def _update_display(self):
         self.lbl_name.setText(self.current_font)
         # Display font name using its actual font
-        self.lbl_name.setFont(QFont(self.current_font, 10))
+        font_name = self.current_font or "Segoe UI"
+        preview_font = QFont(font_name, 10)
+        preview_font.setPointSize(10)
+        self.lbl_name.setFont(preview_font)
         self.setToolTip(f"Font: {self.current_font} (Click to change)")
 
     def _open_popover(self):
@@ -557,7 +560,7 @@ class FontTextInputWidget(QFrame):
 
     def currentFont(self) -> QFont:
         """Compatibility method returning current font as QFont."""
-        return QFont(self.current_font)
+        return QFont(self.current_font or "Segoe UI", 10)
 
     def apply_theme(self, theme: str):
         self.theme = theme

@@ -248,7 +248,7 @@ def get_list_icon(kind: str, theme: str = "dark", size: int = 16) -> QIcon:
                     painter.drawLine(QPointF(6.0, y), QPointF(14.5, y))
             else:
                 labels = ("1", "2", "3") if kind == "number" else ("A", "B", "C")
-                label_font = QFont("Segoe UI")
+                label_font = QFont("Segoe UI", 6)
                 label_font.setPixelSize(5)
                 label_font.setWeight(QFont.Weight.DemiBold)
                 painter.setFont(label_font)
@@ -305,14 +305,14 @@ def get_text_case_icon(theme: str = "dark", size: int = 16, custom_color: Option
             painter.setPen(QColor(icon_color))
 
             # Capital 'A'
-            font_cap = QFont("Segoe UI")
+            font_cap = QFont("Segoe UI", 11)
             font_cap.setPixelSize(11)
             font_cap.setBold(True)
             painter.setFont(font_cap)
             painter.drawText(QRectF(0.0, 1.0, 9.0, 14.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "A")
 
             # Small 'a'
-            font_small = QFont("Segoe UI")
+            font_small = QFont("Segoe UI", 9)
             font_small.setPixelSize(9)
             font_small.setBold(True)
             painter.setFont(font_small)
