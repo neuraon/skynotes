@@ -429,9 +429,10 @@ class PageBorderDialog(QDialog):
 
         # --- Left: Border Style Grid (3 columns, 2 rows, exactly 92x46 px each) ---
         style_grid = QGridLayout()
-        style_grid.setHorizontalSpacing(SPACE_SM)
-        style_grid.setVerticalSpacing(SPACE_SM)
+        style_grid.setHorizontalSpacing(SPACE_XS)
+        style_grid.setVerticalSpacing(SPACE_XS)
         style_grid.setContentsMargins(0, 0, 0, 0)
+        style_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         # 3 columns × 2 rows: final row aligns with first two columns
         style_defs = [
