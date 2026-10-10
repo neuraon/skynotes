@@ -1,6 +1,5 @@
 import html
 import re
-from datetime import datetime
 from PyQt6.QtWidgets import (
     QToolBar, QToolButton, QComboBox, QFontComboBox,
     QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QLabel, QFrame, QMenu,
@@ -549,15 +548,7 @@ class RibbonBar(QToolBar):
         self.btn_link.clicked.connect(self._prompt_insert_link)
         self.addWidget(self.btn_link)
 
-        # 9. Inserts: Quote, Code, Symbols, Date: Perfect 30x30 Squares
-
-
-
-
-
-
-
-
+        # 9. Inserts: Quote, Symbols: Perfect 30x30 Squares
         self.btn_quote = QToolButton()
         self.btn_quote.setObjectName("btnQuote")
         self.btn_quote.setProperty("class", "squareToolBtn")
@@ -565,14 +556,6 @@ class RibbonBar(QToolBar):
         self.btn_quote.setToolTip("Insert Blockquote")
         self.btn_quote.clicked.connect(self._insert_blockquote)
         self.addWidget(self.btn_quote)
-
-        self.btn_code = QToolButton()
-        self.btn_code.setObjectName("btnCode")
-        self.btn_code.setProperty("class", "squareToolBtn")
-        self.btn_code.setFixedSize(30, 30)
-        self.btn_code.setToolTip("Insert Monospace Code Block")
-        self.btn_code.clicked.connect(self._insert_code_block)
-        self.addWidget(self.btn_code)
 
         # Symbols Menu (Ω ▾)
         self.btn_symbols = QToolButton()
@@ -597,21 +580,6 @@ class RibbonBar(QToolBar):
                 act.triggered.connect(lambda checked=False, s=ch: self.editor.insertPlainText(s))
         self.btn_symbols.setMenu(sym_menu)
         self.addWidget(self.btn_symbols)
-
-        # Date & Time Menu: Perfect 30x30 Square
-        self.btn_datetime = QToolButton()
-        self.btn_datetime.setObjectName("btnDateTime")
-        self.btn_datetime.setProperty("class", "squareToolBtn")
-        self.btn_datetime.setFixedSize(30, 30)
-        self.btn_datetime.setToolTip("Insert Date & Time Stamp")
-        self.btn_datetime.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        dt_menu = QMenu(self)
-        dt_menu.addAction("Full Date (e.g. September 22, 2026)", lambda: self._insert_date_time("date"))
-        dt_menu.addAction("ISO Date (e.g. 2026-09-22)", lambda: self._insert_date_time("iso_date"))
-        dt_menu.addAction("Current Time (e.g. 11:30 AM)", lambda: self._insert_date_time("time"))
-        dt_menu.addAction("Date & Time Stamp", lambda: self._insert_date_time("datetime"))
-        self.btn_datetime.setMenu(dt_menu)
-        self.addWidget(self.btn_datetime)
 
         # Page setup is a compact contextual menu, separate from formatting.
         self.page_size_combo = ElidedComboBox(self)
@@ -900,14 +868,6 @@ class RibbonBar(QToolBar):
         self.btn_quote.setIcon(get_fa_icon("quote_left", theme, 16))
         self.btn_quote.setIconSize(QSize(16, 16))
         self.btn_quote.setText("")
-
-        self.btn_code.setIcon(get_fa_icon("code", theme, 16))
-        self.btn_code.setIconSize(QSize(16, 16))
-        self.btn_code.setText("")
-
-        self.btn_datetime.setIcon(get_fa_icon("calendar", theme, 16))
-        self.btn_datetime.setIconSize(QSize(16, 16))
-        self.btn_datetime.setText("")
 
         if hasattr(self, "btn_border_setup"):
             self.btn_border_setup.setIcon(get_fa_icon("square", theme, 14, custom_color=tokens.accent))
@@ -1312,30 +1272,6 @@ class RibbonBar(QToolBar):
             f'<blockquote style="border-left: 4px solid #6366f1; padding-left: 12px; margin: 8px 0; color: #475569; font-style: italic;">'
             f'{selected}</blockquote><p><br></p>'
         )
-
-    def _insert_code_block(self):
-        cursor = self.editor.textCursor()
-        selected = self._selected_text_html("code goes here").replace("<br/>", "\n")
-        cursor.insertHtml(
-            f'<pre style="background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; font-family: Consolas, monospace; font-size: 12px; color: #0f172a;">'
-            f'<code>{selected}</code></pre><p><br></p>'
-        )
-
-    def _insert_date_time(self, format_type: str):
-        now = datetime.now()
-        if format_type == "date":
-            text = now.strftime("%B %d, %Y")
-        elif format_type == "iso_date":
-            text = now.strftime("%Y-%m-%d")
-        elif format_type == "time":
-            text = now.strftime("%I:%M %p")
-        elif format_type == "datetime":
-            text = now.strftime("%B %d, %Y at %I:%M %p")
-        else:
-            text = now.strftime("%Y-%m-%d %H:%M")
-        cursor = self.editor.textCursor()
-        cursor.insertText(text)
-
 
     def _prompt_insert_link(self):
         cursor = self.editor.textCursor()

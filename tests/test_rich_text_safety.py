@@ -345,6 +345,23 @@ class RichTextSafetyTests(unittest.TestCase):
         editor._do_check_auto_overflow()
         self.assertEqual(len(editor.pages), 1)
 
+    def test_code_block_and_datetime_features_completely_removed(self):
+        editor = self.make_editor()
+        ribbon = RibbonBar(editor)
+        self.assertFalse(hasattr(ribbon, "btn_code"))
+        self.assertFalse(hasattr(ribbon, "btn_datetime"))
+        self.assertFalse(hasattr(ribbon, "_insert_code_block"))
+        self.assertFalse(hasattr(ribbon, "_insert_date_time"))
+        self.assertIsNone(ribbon.findChild(RibbonBar, "btnCode"))
+        self.assertIsNone(ribbon.findChild(RibbonBar, "btnDateTime"))
+
+        # User-written date/time and code strings remain fully supported
+        cursor = editor.textCursor()
+        user_content = "Meeting on October 10, 2026 at 08:30 AM.\nCode example: const x = 42;"
+        cursor.insertText(user_content)
+        self.assertIn("October 10, 2026", editor.toPlainText())
+        self.assertIn("const x = 42;", editor.toPlainText())
+
 
 if __name__ == "__main__":
     unittest.main()
