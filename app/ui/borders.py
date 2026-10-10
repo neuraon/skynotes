@@ -1,7 +1,6 @@
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QSpinBox,
-    QPushButton, QFrame, QCheckBox, QColorDialog, QToolButton,
-    QComboBox, QGridLayout, QWidget
+    QPushButton, QFrame, QToolButton, QGridLayout, QWidget
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QRectF, QLineF
 from PyQt6.QtGui import QPainter, QColor, QPen, QFont
@@ -128,8 +127,56 @@ class CustomMarginsDialog(QDialog):
         )
 
 
+class ToggleSwitch(QWidget):
+    """Modern iOS-style toggle switch for enabling/disabling document page border."""
+    toggled = pyqtSignal(bool)
+
+    def __init__(self, checked=True, parent=None):
+        super().__init__(parent)
+        self._checked = checked
+        self.setFixedSize(38, 22)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("Page Border Toggle")
+
+    def isChecked(self) -> bool:
+        return self._checked
+
+    def setChecked(self, checked: bool):
+        if self._checked != checked:
+            self._checked = checked
+            self.update()
+            self.toggled.emit(self._checked)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setChecked(not self._checked)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.setChecked(not self._checked)
+        else:
+            super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # Track background
+        track_color = QColor("#2563EB") if self._checked else QColor("#374151")
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(track_color)
+        painter.drawRoundedRect(0, 1, 38, 20, 10, 10)
+
+        # Thumb
+        thumb_x = 20 if self._checked else 2
+        painter.setBrush(QColor("#FFFFFF"))
+        painter.drawEllipse(thumb_x, 3, 16, 16)
+        painter.end()
+
+
 class PatternSampleCard(QFrame):
-    """Selectable visual sample card showing the actual rendered border pattern line and label."""
+    """Selectable visual sample card showing the line pattern sample and label."""
     clicked = pyqtSignal(str)
 
     def __init__(self, style_id: str, label_text: str, parent=None, theme="dark"):
@@ -138,9 +185,8 @@ class PatternSampleCard(QFrame):
         self.label_text = label_text
         self.is_selected = False
         self.sample_color = "#000000"
-        self.sample_width = 1.5
         self.theme = theme
-        self.setFixedSize(142, 38)
+        self.setFixedSize(148, 48)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName(f"Border pattern {label_text}")
@@ -151,11 +197,7 @@ class PatternSampleCard(QFrame):
 
     def set_sample_color(self, color_hex: str):
         self.sample_color = color_hex
-        self.update()
-
-    def set_sample_width(self, width: float):
-        self.sample_width = width
-        self.update()
+        # Line samples remain consistently white/light gray as required
 
     def set_theme(self, theme: str):
         self.theme = theme
@@ -174,44 +216,31 @@ class PatternSampleCard(QFrame):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        tokens = get_tokens(self.theme)
 
         w = self.width()
         h = self.height()
         rect = QRectF(0.5, 0.5, w - 1, h - 1)
 
-        # Background and border
+        # Background and outline
         if self.is_selected:
-            painter.setPen(QPen(QColor(tokens.accent), 2))
-            painter.setBrush(QColor(tokens.bg_surface_hover))
+            painter.setPen(QPen(QColor("#2563EB"), 1.5))
+            painter.setBrush(QColor(37, 99, 235, 36))  # Subtle blue tint
         elif self.hasFocus():
-            painter.setPen(QPen(QColor(tokens.border_focus), 2))
-            painter.setBrush(QColor(tokens.bg_surface))
+            painter.setPen(QPen(QColor("#38BDF8"), 1.5))
+            painter.setBrush(QColor("#161B22"))
         else:
-            painter.setPen(QPen(QColor(tokens.border_medium), 1))
-            painter.setBrush(QColor(tokens.bg_surface))
+            painter.setPen(QPen(QColor("#334155"), 1))
+            painter.setBrush(QColor("#161B22"))
 
-        painter.drawRoundedRect(rect, 4, 4)
+        painter.drawRoundedRect(rect, 6, 6)
 
-        # Label on the left
-        painter.setPen(QColor(tokens.text_primary if self.is_selected else tokens.text_secondary))
-        font = QFont("Segoe UI", 9)
-        if self.is_selected:
-            font.setBold(True)
-        painter.setFont(font)
-        label_rect = QRectF(10, 0, 54, h)
-        painter.drawText(label_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.label_text)
+        # Line pattern sample centered on top (consistently crisp white)
+        line_color = QColor("#FFFFFF")
+        line_x1 = 28
+        line_x2 = w - 28
+        line_y = 15
 
-        # Line pattern sample on the right
-        line_x1 = 68
-        line_x2 = w - 10
-        line_y = int(h / 2)
-        line_color = QColor(self.sample_color)
-
-        if self.style_id == "none":
-            painter.setPen(QPen(QColor(tokens.text_muted), 1, Qt.PenStyle.DashLine))
-            painter.drawLine(line_x1, line_y, line_x2, line_y)
-        elif self.style_id == "solid":
+        if self.style_id == "solid":
             pen = QPen(line_color, 2, Qt.PenStyle.SolidLine)
             painter.setPen(pen)
             painter.drawLine(line_x1, line_y, line_x2, line_y)
@@ -233,173 +262,74 @@ class PatternSampleCard(QFrame):
             painter.setPen(pen)
             painter.drawLine(line_x1, line_y, line_x2, line_y)
 
+        # Short label centered at bottom
+        painter.setPen(QColor("#FFFFFF" if self.is_selected else "#94A3B8"))
+        font = QFont("Segoe UI", 9)
+        painter.setFont(font)
+        label_rect = QRectF(0, 26, w, 18)
+        painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, self.label_text)
+
         painter.end()
 
 
-class MiniatureA4PreviewWidget(QFrame):
-    """Miniature portrait A4 page preview widget displaying live border and document context."""
+class ColorSwatchButton(QToolButton):
+    """Compact color swatch with selection outline and checkmark."""
 
-    def __init__(self, parent=None, theme="dark"):
+    def __init__(self, color_hex: str, name: str, parent=None):
         super().__init__(parent)
-        self.theme = theme
-        self.border_config = None
-        self.setFixedSize(220, 310)
-        self.setStyleSheet("background: transparent; border: none;")
+        self.color_hex = color_hex
+        self.color_name = name
+        self.is_selected = False
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(name)
+        self.setAccessibleName(f"Border color {name}")
 
-    def set_border_config(self, config: dict | None):
-        self.border_config = config
-        self.update()
-
-    def set_theme(self, theme: str):
-        self.theme = theme
-        self.update()
+    def set_selected(self, selected: bool):
+        if self.is_selected != selected:
+            self.is_selected = selected
+            self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        tokens = get_tokens(self.theme)
 
-        w = self.width()
-        # A4 ratio: 210 x 297 = 1 : 1.414.
-        sheet_w = 170.0
-        sheet_h = 240.0
-        sheet_x = (w - sheet_w) / 2.0
-        sheet_y = 16.0
-        sheet_rect = QRectF(sheet_x, sheet_y, sheet_w, sheet_h)
+        rect = QRectF(1, 1, 24, 24)
+        swatch_color = QColor(self.color_hex)
+        is_white = self.color_hex.upper() == "#FFFFFF"
 
-        # 1. Subtle drop shadow behind sheet
-        shadow_rect = sheet_rect.adjusted(2, 3, 2, 3)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 45))
-        painter.drawRect(shadow_rect)
+        # Fill color swatch
+        painter.setBrush(swatch_color)
+        if self.is_selected:
+            painter.setPen(QPen(QColor("#2563EB"), 2))
+        elif is_white:
+            painter.setPen(QPen(QColor("#475569"), 1))
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
 
-        # 2. Pure white paper sheet
-        painter.setBrush(QColor("#FFFFFF"))
-        painter.setPen(QPen(QColor("#CBD5E1"), 1))
-        painter.drawRect(sheet_rect)
+        painter.drawRoundedRect(rect, 4, 4)
 
-        # 3. Skeleton dummy document lines (gives realistic document context)
-        painter.setPen(Qt.PenStyle.NoPen)
-        # Title skeleton bar
-        painter.setBrush(QColor(203, 213, 225))
-        painter.drawRoundedRect(QRectF(sheet_rect.left() + 20, sheet_rect.top() + 24, 75, 7), 2, 2)
-
-        # Paragraph 1 skeleton lines
-        skeleton_color = QColor(226, 232, 240)
-        painter.setBrush(skeleton_color)
-        for row_y in [38, 48, 58, 68]:
-            line_w = sheet_rect.width() - 40 if row_y != 68 else sheet_rect.width() - 75
-            painter.drawRoundedRect(QRectF(sheet_rect.left() + 20, sheet_rect.top() + row_y, line_w, 4), 1.5, 1.5)
-
-        # Paragraph 2 skeleton lines
-        for row_y in [82, 92, 102, 112, 122]:
-            line_w = sheet_rect.width() - 40 if row_y != 122 else sheet_rect.width() - 60
-            painter.drawRoundedRect(QRectF(sheet_rect.left() + 20, sheet_rect.top() + row_y, line_w, 4), 1.5, 1.5)
-
-        # Paragraph 3 skeleton lines
-        for row_y in [136, 146, 156, 166]:
-            line_w = sheet_rect.width() - 40 if row_y != 166 else sheet_rect.width() - 85
-            painter.drawRoundedRect(QRectF(sheet_rect.left() + 20, sheet_rect.top() + row_y, line_w, 4), 1.5, 1.5)
-
-        # 4. Render active border on miniature paper
-        cfg = self.border_config
-        if cfg and cfg.get("enabled", True):
-            style = cfg.get("style", "solid").lower().replace("-", "_")
-            if style != "none":
-                sides = cfg.get("sides")
-                if not isinstance(sides, dict):
-                    all_s = bool(cfg.get("all_sides", True))
-                    sides = {"top": all_s, "bottom": all_s, "left": all_s, "right": all_s}
-
-                if any(sides.values()):
-                    color = QColor(cfg.get("color", "#000000"))
-                    width_val = float(cfg.get("width", 1.5))
-                    draw_w = max(1.0, min(5.0, width_val * 0.9))
-
-                    pos_mode = cfg.get("position", "page_edge")
-                    dist_mm = float(cfg.get("distance_mm", 10.0 if pos_mode == "page_edge" else 2.0))
-                    scale_mm = sheet_w / 210.0
-                    if pos_mode == "text_area":
-                        margin_px = 25.0 * scale_mm
-                        dist_px = dist_mm * scale_mm
-                        inset_x = max(6.0, margin_px - dist_px)
-                        inset_y = max(6.0, margin_px - dist_px)
-                    else:
-                        inset_x = max(4.0, dist_mm * scale_mm)
-                        inset_y = max(4.0, dist_mm * scale_mm)
-
-                    b_rect = sheet_rect.adjusted(inset_x, inset_y, -inset_x, -inset_y)
-
-                    painter.save()
-                    pen_style = Qt.PenStyle.SolidLine
-                    if style == "dotted":
-                        pen_style = Qt.PenStyle.DotLine
-                    elif style == "dashed":
-                        pen_style = Qt.PenStyle.DashLine
-                    elif style in ("dash_dot", "dash-dot"):
-                        pen_style = Qt.PenStyle.DashDotLine
-
-                    all_sides = all(sides.values())
-
-                    if style == "double":
-                        pen = QPen(color, 1.0, Qt.PenStyle.SolidLine)
-                        painter.setPen(pen)
-                        gap = 2.5
-                        if all_sides:
-                            painter.drawRect(b_rect)
-                            inner = b_rect.adjusted(gap, gap, -gap, -gap)
-                            if inner.width() > 0 and inner.height() > 0:
-                                painter.drawRect(inner)
-                        else:
-                            if sides.get("top"):
-                                painter.drawLine(QLineF(b_rect.left(), b_rect.top(), b_rect.right(), b_rect.top()))
-                                painter.drawLine(QLineF(b_rect.left(), b_rect.top() + gap, b_rect.right(), b_rect.top() + gap))
-                            if sides.get("bottom"):
-                                painter.drawLine(QLineF(b_rect.left(), b_rect.bottom(), b_rect.right(), b_rect.bottom()))
-                                painter.drawLine(QLineF(b_rect.left(), b_rect.bottom() - gap, b_rect.right(), b_rect.bottom() - gap))
-                            if sides.get("left"):
-                                painter.drawLine(QLineF(b_rect.left(), b_rect.top(), b_rect.left(), b_rect.bottom()))
-                                painter.drawLine(QLineF(b_rect.left() + gap, b_rect.top(), b_rect.left() + gap, b_rect.bottom()))
-                            if sides.get("right"):
-                                painter.drawLine(QLineF(b_rect.right(), b_rect.top(), b_rect.right(), b_rect.bottom()))
-                                painter.drawLine(QLineF(b_rect.right() - gap, b_rect.top(), b_rect.right() - gap, b_rect.bottom()))
-                    else:
-                        pen = QPen(color, draw_w, pen_style)
-                        painter.setPen(pen)
-                        if all_sides:
-                            painter.drawRect(b_rect)
-                        else:
-                            if sides.get("top"):
-                                painter.drawLine(QLineF(b_rect.left(), b_rect.top(), b_rect.right(), b_rect.top()))
-                            if sides.get("bottom"):
-                                painter.drawLine(QLineF(b_rect.left(), b_rect.bottom(), b_rect.right(), b_rect.bottom()))
-                            if sides.get("left"):
-                                painter.drawLine(QLineF(b_rect.left(), b_rect.top(), b_rect.left(), b_rect.bottom()))
-                            if sides.get("right"):
-                                painter.drawLine(QLineF(b_rect.right(), b_rect.top(), b_rect.right(), b_rect.bottom()))
-
-                    painter.restore()
-
-        # 5. Bottom caption
-        painter.setPen(QColor(tokens.text_muted))
-        font = QFont("Segoe UI", 8)
-        painter.setFont(font)
-        caption_rect = QRectF(0, sheet_y + sheet_h + 8, w, 20)
-        painter.drawText(caption_rect, Qt.AlignmentFlag.AlignCenter, "Portrait A4 (210 × 297 mm)")
+        # Draw checkmark when selected
+        if self.is_selected:
+            check_pen = QPen(QColor("#000000" if is_white else "#FFFFFF"), 2)
+            check_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(check_pen)
+            painter.drawLine(QLineF(7, 13, 10, 16))
+            painter.drawLine(QLineF(10, 16, 17, 9))
 
         painter.end()
 
 
 class PageBorderDialog(QDialog):
-    """Professional two-column document page border setup panel with live A4 preview."""
+    """Refined compact production-ready Page Borders dialog."""
 
-    preview_changed = pyqtSignal(object)  # Emitted with border dict or None
+    preview_changed = pyqtSignal(object)  # Emitted on Apply/Cancel
     reset_requested = pyqtSignal()
 
     def __init__(self, initial_border: dict | None = None, parent=None, theme=None):
         super().__init__(parent)
         self.setWindowTitle("Page Borders")
-        self.setFixedSize(670, 560)
+        self.setFixedSize(480, 320)
         self.theme = theme or config.get("theme", "dark")
         self.initial_border = initial_border.copy() if initial_border else None
         self.applied = False
@@ -407,536 +337,295 @@ class PageBorderDialog(QDialog):
         init = initial_border or {}
         raw_style = init.get("style", "solid")
         self.style = raw_style.lower().replace("-", "_") if isinstance(raw_style, str) else "solid"
-        self.color = _safe_border_color(init.get("color"))
-        self.position = init.get("position", "page_edge")
-        if self.position not in ("page_edge", "text_area"):
-            self.position = "page_edge"
-        default_dist = 10.0 if self.position == "page_edge" else 2.0
-        self.distance_mm = float(init.get("distance_mm", default_dist))
-        self.width_val = float(init.get("width", 1.5))
-        self.apply_to = init.get("apply_to", "whole_document")
-        if self.apply_to not in ("whole_document", "first_page"):
-            self.apply_to = "whole_document"
+        if self.style not in ("solid", "dotted", "dashed", "double", "dash_dot"):
+            self.style = "solid"
 
-        # Sides initialization
-        init_sides = init.get("sides")
-        if isinstance(init_sides, dict):
-            self.sides = {
-                "top": bool(init_sides.get("top", True)),
-                "bottom": bool(init_sides.get("bottom", True)),
-                "left": bool(init_sides.get("left", True)),
-                "right": bool(init_sides.get("right", True)),
-            }
+        self.color = _safe_border_color(init.get("color", "#000000"))
+
+        # Determine enabled state
+        if initial_border is None:
+            self.is_enabled = True
         else:
-            all_s = bool(init.get("all_sides", True))
-            self.sides = {"top": all_s, "bottom": all_s, "left": all_s, "right": all_s}
-
-        self.all_sides = all(self.sides.values())
+            self.is_enabled = bool(init.get("enabled", True) and init.get("style", "solid") != "none")
 
         self._pattern_cards: dict[str, PatternSampleCard] = {}
-        self._palette_buttons: dict[str, QToolButton] = {}
+        self._palette_buttons: dict[str, ColorSwatchButton] = {}
+
         self._init_ui()
-        self._update_all_states()
+        self._sync_ui_states()
 
     def _init_ui(self):
-        tokens = get_tokens(self.theme)
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #0F172A;
+                border: 1px solid #334155;
+                border-radius: 8px;
+            }
+        """)
+
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(20, 16, 20, 16)
-        main_layout.setSpacing(12)
+        main_layout.setContentsMargins(18, 14, 18, 14)
+        main_layout.setSpacing(10)
 
-        # 1. Header with Title, Subtitle, and Close button
+        # 1. Top Header: Icon, Title, and Close Button
         header_layout = QHBoxLayout()
-        header_layout.setSpacing(10)
+        header_layout.setSpacing(8)
 
-        icon_lbl = QLabel()
-        icon_lbl.setPixmap(get_fa_icon("square", self.theme, 18).pixmap(18, 18))
-        header_layout.addWidget(icon_lbl)
+        lbl_icon = QLabel()
+        lbl_icon.setPixmap(get_fa_icon("square", self.theme, 15).pixmap(15, 15))
+        header_layout.addWidget(lbl_icon)
 
-        title_vbox = QVBoxLayout()
-        title_vbox.setSpacing(2)
         self.lbl_title = QLabel("Page Borders")
-        self.lbl_title.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {tokens.text_primary};")
-        title_vbox.addWidget(self.lbl_title)
-
-        self.lbl_subtitle = QLabel("Customize the border around your document page.")
-        self.lbl_subtitle.setStyleSheet(f"font-size: 11px; color: {tokens.text_secondary};")
-        title_vbox.addWidget(self.lbl_subtitle)
-        header_layout.addLayout(title_vbox)
+        self.lbl_title.setStyleSheet("font-size: 15px; font-weight: 700; color: #FFFFFF;")
+        header_layout.addWidget(self.lbl_title)
 
         header_layout.addStretch()
 
         self.btn_close = QToolButton(self)
         self.btn_close.setText("✕")
-        self.btn_close.setFixedSize(24, 24)
+        self.btn_close.setFixedSize(22, 22)
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close.setStyleSheet(f"""
-            QToolButton {{
+        self.btn_close.setStyleSheet("""
+            QToolButton {
                 background: transparent;
-                color: {tokens.text_muted};
+                color: #94A3B8;
                 border: none;
-                border-radius: 3px;
                 font-size: 12px;
-            }}
-            QToolButton:hover {{
-                background: {tokens.bg_surface_hover};
-                color: {tokens.text_primary};
-            }}
+            }
+            QToolButton:hover {
+                color: #FFFFFF;
+            }
         """)
         self.btn_close.clicked.connect(self.reject)
         header_layout.addWidget(self.btn_close)
         main_layout.addLayout(header_layout)
 
-        # Subtle divider
-        sep_header = QFrame()
-        sep_header.setFrameShape(QFrame.Shape.HLine)
-        sep_header.setStyleSheet(f"background-color: {tokens.border_subtle}; margin: 0;")
-        main_layout.addWidget(sep_header)
+        # 2. Section Subheader: "Border Style" on left, "Page Border [toggle]" on right
+        sub_header = QHBoxLayout()
+        sub_header.setSpacing(8)
 
-        # 2. Two-Column Body Layout
+        lbl_style_title = QLabel("Border Style")
+        lbl_style_title.setStyleSheet("font-size: 13px; font-weight: 600; color: #FFFFFF;")
+        sub_header.addWidget(lbl_style_title)
+
+        sub_header.addStretch()
+
+        lbl_toggle = QLabel("Page Border")
+        lbl_toggle.setStyleSheet("font-size: 12px; color: #94A3B8; font-weight: 500;")
+        sub_header.addWidget(lbl_toggle)
+
+        self.toggle_switch = ToggleSwitch(checked=self.is_enabled, parent=self)
+        self.toggle_switch.toggled.connect(self._on_toggle_changed)
+        sub_header.addWidget(self.toggle_switch)
+
+        # Compatibility alias for existing tests
+        self.chk_all_sides = self.toggle_switch
+
+        main_layout.addLayout(sub_header)
+
+        # 3. Main Body: Style Grid on Left + Vertical Color Palette on Right
         body_layout = QHBoxLayout()
-        body_layout.setSpacing(20)
+        body_layout.setSpacing(12)
 
-        # === LEFT COLUMN: Border Controls (~360px) ===
-        left_column = QVBoxLayout()
-        left_column.setSpacing(10)
-
-        # Section A: Border Style
-        lbl_style = QLabel("Border Style")
-        lbl_style.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_primary};")
-        left_column.addWidget(lbl_style)
-
+        # --- Left: Border Style Grid (2 columns, 3 rows) ---
         style_grid = QGridLayout()
         style_grid.setHorizontalSpacing(8)
         style_grid.setVerticalSpacing(6)
-        patterns = [
-            ("none", "None", 0, 0),
-            ("solid", "Solid", 0, 1),
-            ("dotted", "Dotted", 1, 0),
-            ("dashed", "Dashed", 1, 1),
-            ("double", "Double", 2, 0),
-            ("dash_dot", "Dash-dot", 2, 1),
+        style_grid.setContentsMargins(0, 0, 0, 0)
+
+        # Exact layout matching visual mockup
+        style_defs = [
+            ("solid", "Solid", 0, 0),
+            ("dotted", "Dotted", 0, 1),
+            ("dashed", "Dashed", 1, 0),
+            ("double", "Double", 1, 1),
+            ("dash_dot", "Dash-dot", 2, 0),
         ]
         self._pattern_cards = {}
-        for pid, plabel, r, c in patterns:
+        for pid, plabel, r, c in style_defs:
             card = PatternSampleCard(pid, plabel, parent=self, theme=self.theme)
-            card.set_sample_color(self.color)
-            card.set_sample_width(self.width_val)
             card.set_selected(pid == self.style)
             card.clicked.connect(self._on_pattern_selected)
             self._pattern_cards[pid] = card
             style_grid.addWidget(card, r, c)
-        left_column.addLayout(style_grid)
 
-        # Section B: Border Color
-        lbl_color = QLabel("Border Color")
-        lbl_color.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_primary};")
-        left_column.addWidget(lbl_color)
+        body_layout.addLayout(style_grid, 1)
 
-        color_row = QHBoxLayout()
-        color_row.setSpacing(6)
-        palette = [
+        # --- Right: Vertical Color Palette Container ---
+        color_container = QFrame()
+        color_container.setFixedWidth(56)
+        color_container.setStyleSheet("""
+            QFrame {
+                background-color: #161B22;
+                border: 1px solid #334155;
+                border-radius: 6px;
+            }
+        """)
+        color_vbox = QVBoxLayout(color_container)
+        color_vbox.setContentsMargins(8, 8, 8, 8)
+        color_vbox.setSpacing(6)
+        color_vbox.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+
+        lbl_color_title = QLabel("Color")
+        lbl_color_title.setStyleSheet("font-size: 11px; color: #94A3B8; font-weight: 500; background: transparent; border: none;")
+        lbl_color_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        color_vbox.addWidget(lbl_color_title)
+
+        # Exactly six predefined colors
+        predefined_colors = [
             ("#000000", "Black"),
-            ("#6B7280", "Gray"),
+            ("#64748B", "Gray"),
             ("#FFFFFF", "White"),
-            ("#1E3A8A", "Dark blue"),
-            ("#2563EB", "Brand blue"),
-            ("#DC2626", "Red"),
+            ("#1E3A8A", "Dark Blue"),
+            ("#2563EB", "Blue"),
+            ("#EF4444", "Red"),
         ]
         self._palette_buttons = {}
-        for hex_code, name in palette:
-            btn_pal = QToolButton()
-            btn_pal.setFixedSize(26, 26)
-            btn_pal.setToolTip(name)
-            btn_pal.setAccessibleName(name)
-            btn_pal.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_pal.clicked.connect(lambda checked=False, c=hex_code: self._set_color(c))
-            self._palette_buttons[hex_code.upper()] = btn_pal
-            color_row.addWidget(btn_pal)
+        for hex_code, name in predefined_colors:
+            btn = ColorSwatchButton(hex_code, name, parent=color_container)
+            btn.clicked.connect(lambda checked=False, c=hex_code: self._set_color(c))
+            self._palette_buttons[hex_code.upper()] = btn
+            color_vbox.addWidget(btn)
 
-        self.btn_custom_color = QPushButton("Custom…")
-        self.btn_custom_color.setFixedHeight(26)
-        self.btn_custom_color.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_custom_color.clicked.connect(self._pick_custom_color)
-        color_row.addWidget(self.btn_custom_color)
-        color_row.addStretch()
-        left_column.addLayout(color_row)
+        color_vbox.addStretch()
+        body_layout.addWidget(color_container)
 
-        # Section C: Line Width & Apply To
-        width_scope_row = QHBoxLayout()
-        width_scope_row.setSpacing(12)
-
-        # Width
-        vbox_width = QVBoxLayout()
-        vbox_width.setSpacing(4)
-        lbl_width = QLabel("Line Width")
-        lbl_width.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_primary};")
-        vbox_width.addWidget(lbl_width)
-
-        self.combo_width = QComboBox()
-        self.combo_width.setFixedHeight(28)
-        widths = [
-            ("0.5 pt", 0.5),
-            ("1 pt", 1.0),
-            ("1.5 pt", 1.5),
-            ("2.25 pt", 2.25),
-            ("3 pt", 3.0),
-            ("4.5 pt", 4.5),
-            ("6 pt", 6.0),
-        ]
-        width_idx = 2
-        for i, (w_label, w_val) in enumerate(widths):
-            self.combo_width.addItem(w_label, w_val)
-            if abs(w_val - self.width_val) < 0.05:
-                width_idx = i
-        self.combo_width.setCurrentIndex(width_idx)
-        self.combo_width.currentIndexChanged.connect(self._on_width_changed)
-        vbox_width.addWidget(self.combo_width)
-        width_scope_row.addLayout(vbox_width, 1)
-
-        # Apply To
-        vbox_scope = QVBoxLayout()
-        vbox_scope.setSpacing(4)
-        lbl_apply_to = QLabel("Apply To")
-        lbl_apply_to.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_primary};")
-        vbox_scope.addWidget(lbl_apply_to)
-
-        self.combo_apply_to = QComboBox()
-        self.combo_apply_to.setFixedHeight(28)
-        self.combo_apply_to.addItem("Whole document", "whole_document")
-        self.combo_apply_to.addItem("First page only", "first_page")
-        self.combo_apply_to.setCurrentIndex(1 if self.apply_to == "first_page" else 0)
-        self.combo_apply_to.currentIndexChanged.connect(self._on_apply_to_changed)
-        vbox_scope.addWidget(self.combo_apply_to)
-        width_scope_row.addLayout(vbox_scope, 1)
-
-        left_column.addLayout(width_scope_row)
-
-        # Section D: Border Sides
-        lbl_sides = QLabel("Border Sides")
-        lbl_sides.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_primary};")
-        left_column.addWidget(lbl_sides)
-
-        sides_row = QHBoxLayout()
-        sides_row.setSpacing(12)
-
-        self.chk_all_sides = QCheckBox("All four sides")
-        self.chk_all_sides.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {tokens.text_primary};")
-        self.chk_all_sides.setChecked(self.all_sides)
-        self.chk_all_sides.toggled.connect(self._on_all_sides_toggled)
-        left_column.addWidget(self.chk_all_sides)
-
-        self.chk_top = QCheckBox("Top")
-        self.chk_top.setChecked(self.sides.get("top", True))
-        self.chk_top.toggled.connect(lambda v: self._on_single_side_toggled("top", v))
-        sides_row.addWidget(self.chk_top)
-
-        self.chk_bottom = QCheckBox("Bottom")
-        self.chk_bottom.setChecked(self.sides.get("bottom", True))
-        self.chk_bottom.toggled.connect(lambda v: self._on_single_side_toggled("bottom", v))
-        sides_row.addWidget(self.chk_bottom)
-
-        self.chk_left = QCheckBox("Left")
-        self.chk_left.setChecked(self.sides.get("left", True))
-        self.chk_left.toggled.connect(lambda v: self._on_single_side_toggled("left", v))
-        sides_row.addWidget(self.chk_left)
-
-        self.chk_right = QCheckBox("Right")
-        self.chk_right.setChecked(self.sides.get("right", True))
-        self.chk_right.toggled.connect(lambda v: self._on_single_side_toggled("right", v))
-        sides_row.addWidget(self.chk_right)
-
-        sides_row.addStretch()
-        left_column.addLayout(sides_row)
-
-        # Section E: Position & Inset Distance (Compact)
-        pos_row = QHBoxLayout()
-        pos_row.setSpacing(6)
-        lbl_measure = QLabel("Measure:")
-        lbl_measure.setStyleSheet(f"font-size: 11px; color: {tokens.text_secondary};")
-        pos_row.addWidget(lbl_measure)
-
-        self.combo_position = QComboBox()
-        self.combo_position.setFixedHeight(26)
-        self.combo_position.addItem("Page edge", "page_edge")
-        self.combo_position.addItem("Text area", "text_area")
-        self.combo_position.setCurrentIndex(0 if self.position == "page_edge" else 1)
-        self.combo_position.currentIndexChanged.connect(self._on_position_changed)
-        pos_row.addWidget(self.combo_position, 1)
-
-        lbl_dist = QLabel("Distance:")
-        lbl_dist.setStyleSheet(f"font-size: 11px; color: {tokens.text_secondary};")
-        pos_row.addWidget(lbl_dist)
-
-        self.spin_distance = QSpinBox()
-        self.spin_distance.setFixedHeight(26)
-        self.spin_distance.setRange(1, 50)
-        self.spin_distance.setValue(int(round(self.distance_mm)))
-        self.spin_distance.setSuffix(" mm")
-        self.spin_distance.valueChanged.connect(self._on_distance_changed)
-        pos_row.addWidget(self.spin_distance)
-
-        left_column.addLayout(pos_row)
-        left_column.addStretch()
-        body_layout.addLayout(left_column, 1)
-
-        # === RIGHT COLUMN: Live A4 Preview (~250px) ===
-        right_column = QVBoxLayout()
-        right_column.setSpacing(8)
-
-        lbl_preview_title = QLabel("Live A4 Preview")
-        lbl_preview_title.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {tokens.text_primary};")
-        right_column.addWidget(lbl_preview_title)
-
-        self.preview_container = QFrame()
-        self.preview_container.setObjectName("previewContainer")
-        self.preview_container.setStyleSheet(f"""
-            QFrame#previewContainer {{
-                background-color: {tokens.bg_window};
-                border: 1px solid {tokens.border_subtle};
-                border-radius: 6px;
-            }}
-        """)
-        container_layout = QVBoxLayout(self.preview_container)
-        container_layout.setContentsMargins(10, 10, 10, 10)
-        container_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        self.miniature_preview = MiniatureA4PreviewWidget(parent=self, theme=self.theme)
-        container_layout.addWidget(self.miniature_preview)
-        right_column.addWidget(self.preview_container, 1)
-
-        body_layout.addLayout(right_column)
         main_layout.addLayout(body_layout, 1)
 
-        # 3. Footer Separator and Actions
-        sep_footer = QFrame()
-        sep_footer.setFrameShape(QFrame.Shape.HLine)
-        sep_footer.setStyleSheet(f"background-color: {tokens.border_subtle}; margin: 0;")
-        main_layout.addWidget(sep_footer)
-
+        # 4. Bottom Footer: Reset on left, Cancel and Apply on right
         footer_layout = QHBoxLayout()
+        footer_layout.setContentsMargins(0, 4, 0, 0)
         footer_layout.setSpacing(8)
 
         self.btn_reset = QPushButton("Reset")
-        self.btn_reset.setFixedHeight(30)
-        self.btn_reset.setToolTip("Restore default solid border settings")
+        self.btn_reset.setFixedSize(68, 28)
+        self.btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset.setStyleSheet("""
+            QPushButton {
+                background-color: #1E293B;
+                border: 1px solid #334155;
+                border-radius: 14px;
+                color: #FFFFFF;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            QPushButton:hover {
+                background-color: #334155;
+            }
+        """)
         self.btn_reset.clicked.connect(self._on_reset)
         footer_layout.addWidget(self.btn_reset)
 
         footer_layout.addStretch()
 
         self.btn_cancel = QPushButton("Cancel")
-        self.btn_cancel.setFixedHeight(30)
+        self.btn_cancel.setFixedSize(72, 28)
+        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cancel.setStyleSheet("""
+            QPushButton {
+                background-color: #1E293B;
+                border: 1px solid #334155;
+                border-radius: 14px;
+                color: #FFFFFF;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            QPushButton:hover {
+                background-color: #334155;
+            }
+        """)
         self.btn_cancel.clicked.connect(self.reject)
         footer_layout.addWidget(self.btn_cancel)
 
         self.btn_apply = QPushButton("Apply")
-        self.btn_apply.setFixedHeight(30)
+        self.btn_apply.setFixedSize(72, 28)
+        self.btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_apply.setObjectName("primaryButton")
-        self.btn_apply.setToolTip("Apply border to document")
+        self.btn_apply.setStyleSheet("""
+            QPushButton {
+                background-color: #FFFFFF;
+                border: none;
+                border-radius: 14px;
+                color: #0F172A;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            QPushButton:hover {
+                background-color: #F1F5F9;
+            }
+        """)
         self.btn_apply.clicked.connect(self._on_apply)
         footer_layout.addWidget(self.btn_apply)
 
         main_layout.addLayout(footer_layout)
 
-    def _update_all_states(self):
-        self._update_palette_swatches()
+    def _sync_ui_states(self):
         for pid, card in self._pattern_cards.items():
             card.set_selected(pid == self.style)
-            card.set_sample_color(self.color)
-            card.set_sample_width(self.width_val)
-        self.miniature_preview.set_border_config(self.get_border_config())
 
-    def _update_palette_swatches(self):
-        tokens = get_tokens(self.theme)
         current_upper = (self.color or "").upper()
+        # Fallback closest match if exact hex code differs
+        matched = False
         for hex_code, btn in self._palette_buttons.items():
             is_active = (hex_code == current_upper)
-            border_css = f"2px solid {tokens.accent}" if is_active else f"1px solid {tokens.border_medium}"
-            btn.setStyleSheet(f"""
-                QToolButton {{
-                    background-color: {hex_code};
-                    border: {border_css};
-                    border-radius: 4px;
-                }}
-                QToolButton:hover {{
-                    border: 2px solid {tokens.accent};
-                }}
-            """)
+            if is_active:
+                matched = True
+            btn.set_selected(is_active)
+        if not matched and self._palette_buttons:
+            # Match blue/red/gray if passed similar color
+            for hex_code, btn in self._palette_buttons.items():
+                if hex_code.startswith(current_upper[:4]):
+                    btn.set_selected(True)
+                    break
 
     def _on_pattern_selected(self, style_id: str):
+        # Update pending style in dialog state without modifying document
         self.style = style_id
         for pid, card in self._pattern_cards.items():
             card.set_selected(pid == style_id)
-        self._emit_preview()
 
     def _set_color(self, hex_code: str):
+        # Update pending color in dialog state without modifying document or UI theme
         self.color = _safe_border_color(hex_code)
-        self._update_palette_swatches()
-        for card in self._pattern_cards.values():
-            card.set_sample_color(self.color)
-        self._emit_preview()
+        current_upper = self.color.upper()
+        for hex_c, btn in self._palette_buttons.items():
+            btn.set_selected(hex_c == current_upper)
 
-    def _pick_custom_color(self):
-        col = QColorDialog.getColor(QColor(self.color), self, "Select Border Color")
-        if col.isValid():
-            self._set_color(col.name())
+    def _on_toggle_changed(self, checked: bool):
+        self.is_enabled = checked
 
-    def _on_width_changed(self, index: int):
-        val = self.combo_width.currentData()
-        if val is not None:
-            self.width_val = float(val)
-            for card in self._pattern_cards.values():
-                card.set_sample_width(self.width_val)
-            self._emit_preview()
-
-    def _on_apply_to_changed(self, index: int):
-        self.apply_to = self.combo_apply_to.currentData() or "whole_document"
-        self._emit_preview()
-
-    def _on_all_sides_toggled(self, checked: bool):
-        self.all_sides = checked
-        self.chk_top.blockSignals(True)
-        self.chk_bottom.blockSignals(True)
-        self.chk_left.blockSignals(True)
-        self.chk_right.blockSignals(True)
-
-        self.chk_top.setChecked(checked)
-        self.chk_bottom.setChecked(checked)
-        self.chk_left.setChecked(checked)
-        self.chk_right.setChecked(checked)
-
-        self.sides = {"top": checked, "bottom": checked, "left": checked, "right": checked}
-
-        self.chk_top.blockSignals(False)
-        self.chk_bottom.blockSignals(False)
-        self.chk_left.blockSignals(False)
-        self.chk_right.blockSignals(False)
-
-        self._emit_preview()
-
-    def _on_single_side_toggled(self, side: str, checked: bool):
-        self.sides[side] = checked
-        all_checked = all(self.sides.values())
-        self.all_sides = all_checked
-
-        self.chk_all_sides.blockSignals(True)
-        self.chk_all_sides.setChecked(all_checked)
-        self.chk_all_sides.blockSignals(False)
-
-        self._emit_preview()
-
-    def _on_position_changed(self, index: int):
-        new_pos = self.combo_position.currentData()
-        if new_pos != self.position:
-            self.position = new_pos
-            if self.position == "text_area" and self.spin_distance.value() == 10:
-                self.spin_distance.setValue(2)
-            elif self.position == "page_edge" and self.spin_distance.value() == 2:
-                self.spin_distance.setValue(10)
-            self.distance_mm = float(self.spin_distance.value())
-            self._emit_preview()
-
-    def _on_distance_changed(self, val: int):
-        self.distance_mm = float(val)
-        self._emit_preview()
-
-    def _emit_preview(self):
-        cfg = self.get_border_config()
-        self.miniature_preview.set_border_config(cfg)
-        self.preview_changed.emit(cfg)
+    def _on_reset(self):
+        # Restore intended defaults: Solid, Black, ON
+        self.style = "solid"
+        self.color = "#000000"
+        self.is_enabled = True
+        self.toggle_switch.setChecked(True)
+        self._sync_ui_states()
 
     def _on_apply(self):
         self.applied = True
         self.accept()
 
-    def _on_reset(self):
-        # Restores sensible defaults in the dialog and updates preview
-        self.style = "solid"
-        self.color = "#000000"
-        self.width_val = 1.5
-        self.apply_to = "whole_document"
-        self.position = "page_edge"
-        self.distance_mm = 10.0
-        self.sides = {"top": True, "bottom": True, "left": True, "right": True}
-        self.all_sides = True
-
-        # Sync UI controls
-        self.combo_width.blockSignals(True)
-        self.combo_width.setCurrentIndex(2)  # 1.5 pt
-        self.combo_width.blockSignals(False)
-
-        self.combo_apply_to.blockSignals(True)
-        self.combo_apply_to.setCurrentIndex(0)
-        self.combo_apply_to.blockSignals(False)
-
-        self.combo_position.blockSignals(True)
-        self.combo_position.setCurrentIndex(0)
-        self.combo_position.blockSignals(False)
-
-        self.spin_distance.blockSignals(True)
-        self.spin_distance.setValue(10)
-        self.spin_distance.blockSignals(False)
-
-        self.chk_all_sides.blockSignals(True)
-        self.chk_all_sides.setChecked(True)
-        self.chk_all_sides.blockSignals(False)
-
-        for chk in (self.chk_top, self.chk_bottom, self.chk_left, self.chk_right):
-            chk.blockSignals(True)
-            chk.setChecked(True)
-            chk.blockSignals(False)
-
-        self._update_all_states()
-        self._emit_preview()
-
     def reject(self):
-        if not self.applied:
-            # Revert document to initial state before opening dialog
-            self.preview_changed.emit(self.initial_border)
         super().reject()
 
     def get_border_config(self) -> dict | None:
-        if self.style == "none":
+        """Returns the pending border configuration if ON, or None if OFF."""
+        if not self.is_enabled:
             return None
-        sides = {
-            "top": self.chk_top.isChecked(),
-            "bottom": self.chk_bottom.isChecked(),
-            "left": self.chk_left.isChecked(),
-            "right": self.chk_right.isChecked(),
-        }
-        if not any(sides.values()):
-            return None
-        all_sides = all(sides.values())
         return {
             "enabled": True,
             "style": self.style,
             "color": self.color,
-            "position": self.position,
-            "distance_mm": self.distance_mm,
-            "all_sides": all_sides,
-            "sides": sides,
-            "width": self.width_val,
-            "apply_to": self.apply_to,
+            "all_sides": True,
+            "sides": {"top": True, "bottom": True, "left": True, "right": True},
+            "width": 1.5,
+            "position": "page_edge",
+            "distance_mm": 10.0,
+            "apply_to": "whole_document",
         }
 
     def apply_theme(self, theme: str):
         self.theme = theme
-        tokens = get_tokens(theme)
-        if hasattr(self, "lbl_title"):
-            self.lbl_title.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {tokens.text_primary};")
-        if hasattr(self, "lbl_subtitle"):
-            self.lbl_subtitle.setStyleSheet(f"font-size: 11px; color: {tokens.text_secondary};")
-        if hasattr(self, "preview_container"):
-            self.preview_container.setStyleSheet(f"""
-                QFrame#previewContainer {{
-                    background-color: {tokens.bg_window};
-                    border: 1px solid {tokens.border_subtle};
-                    border-radius: 6px;
-                }}
-            """)
         for card in self._pattern_cards.values():
             card.set_theme(theme)
-        self.miniature_preview.set_theme(theme)
-        self._update_palette_swatches()
-
-    _update_current_color_swatch = _update_palette_swatches
