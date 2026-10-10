@@ -291,6 +291,11 @@ class MainWindow(QMainWindow):
         self.action_ai_summarize.triggered.connect(lambda: self._trigger_ai_panel_task("summarize"))
         self.addAction(self.action_ai_summarize)
 
+        self.action_symbols = QAction("&Symbols & Special Characters...", self)
+        self.action_symbols.setShortcut(QKeySequence("Ctrl+Shift+U"))
+        self.action_symbols.triggered.connect(self._open_symbols_dialog)
+        self.addAction(self.action_symbols)
+
         # Populate Edit Dropdown
         menu_edit.add_command("Undo", "Ctrl+Z", "undo", tokens.text_muted, self.action_undo.trigger)
         menu_edit.add_command("Redo", "Ctrl+Y", "redo", tokens.text_muted, self.action_redo.trigger)
@@ -299,6 +304,7 @@ class MainWindow(QMainWindow):
         menu_edit.add_command("Copy", "Ctrl+C", "copy", tokens.text_muted, self.action_copy.trigger)
         menu_edit.add_command("Paste", "Ctrl+V", "clipboard", tokens.text_muted, self.action_paste.trigger)
         menu_edit.add_command("Select All", "Ctrl+A", "grid", tokens.text_muted, self.action_select_all.trigger)
+        menu_edit.add_command("Symbols & Special Characters...", "Ctrl+Shift+U", "shapes", tokens.accent, self.action_symbols.trigger)
         menu_edit.add_separator()
         menu_edit.add_command("Suggest Edits for Document", "", "sparkles", tokens.accent, self.action_ai_suggest.trigger)
         menu_edit.add_command("Polish & Fix Grammar", "", "pen", tokens.accent, self.action_ai_polish.trigger)
@@ -813,6 +819,10 @@ class MainWindow(QMainWindow):
             self._on_editor_modified()
         else:
             self.editor.preview_page_border(current_border)
+
+    def _open_symbols_dialog(self):
+        if hasattr(self, "ribbon"):
+            self.ribbon._open_symbols_panel()
 
     def _open_model_dialog(self):
         dialog = ModelDialog(self)

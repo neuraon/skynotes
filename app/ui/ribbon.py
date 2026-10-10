@@ -557,28 +557,15 @@ class RibbonBar(QToolBar):
         self.btn_quote.clicked.connect(self._insert_blockquote)
         self.addWidget(self.btn_quote)
 
-        # Symbols Menu (Ω ▾)
+        # Symbols & Special Characters Panel Button (Ω)
         self.btn_symbols = QToolButton()
         self.btn_symbols.setObjectName("btnSymbols")
         self.btn_symbols.setProperty("class", "squareToolBtn")
         self.btn_symbols.setFixedSize(30, 30)
         self.btn_symbols.setText("Ω")
-        self.btn_symbols.setToolTip("Insert Special Symbol / Character")
-        self.btn_symbols.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        sym_menu = QMenu(self)
-        symbols_categories = [
-            ("Typography", ["©", "®", "™", "—", "–", "…", "•", "§", "¶", "«", "»"]),
-            ("Math & Science", ["±", "×", "÷", "≠", "≈", "≤", "≥", "√", "∞", "∑", "π", "°", "µ"]),
-            ("Arrows", ["←", "→", "↑", "↓", "↔", "⇒", "⇔", "➜", "➤"]),
-            ("Currency", ["$", "€", "£", "¥", "₹", "₿", "¢"]),
-            ("Badges & Checks", ["✓", "✔", "✕", "★", "☆", "❤", "✦", "▲", "▼", "◆"])
-        ]
-        for cat_name, chars in symbols_categories:
-            sub = sym_menu.addMenu(cat_name)
-            for ch in chars:
-                act = sub.addAction(ch)
-                act.triggered.connect(lambda checked=False, s=ch: self.editor.insertPlainText(s))
-        self.btn_symbols.setMenu(sym_menu)
+        self.btn_symbols.setToolTip("Symbols & Special Characters (Ctrl+Shift+U)")
+        self.btn_symbols.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_symbols.clicked.connect(self._open_symbols_panel)
         self.addWidget(self.btn_symbols)
 
         # Page setup is a compact contextual menu, separate from formatting.
@@ -894,7 +881,7 @@ class RibbonBar(QToolBar):
         for button in self.findChildren(QToolButton):
             if button.objectName() in {
                 "btnScriptSuper", "btnScriptSub", "btnSquareB", "btnSquareI",
-                "btnSquareU", "btnSquareS"
+                "btnSquareU", "btnSquareS", "btnSymbols"
             }:
                 button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
             elif button.property("class") == "squareToolBtn":
@@ -906,6 +893,9 @@ class RibbonBar(QToolBar):
         if hasattr(self, "quick_text_widget"):
             self.quick_text_widget.apply_theme(theme)
 
+        if hasattr(self, "symbols_panel") and self.symbols_panel:
+            self.symbols_panel.set_theme(theme)
+
         overflow_button = self.findChild(QToolButton, "qt_toolbar_ext_button")
         if overflow_button is not None:
             overflow_button.setIcon(get_fa_icon("ellipsis", theme, 14))
@@ -916,6 +906,8 @@ class RibbonBar(QToolBar):
         """Applies theme to ribbon and all nested components."""
         self._current_theme = theme
         self.apply_theme_icons(theme)
+        if hasattr(self, "symbols_panel") and self.symbols_panel:
+            self.symbols_panel.set_theme(theme)
 
     def set_sidebar_checked(self, checked: bool):
         self.btn_toggle_sidebar.blockSignals(True)
@@ -1280,6 +1272,17 @@ class RibbonBar(QToolBar):
         if dialog.exec():
             display_text, url = dialog.get_link_data()
             insert_safe_link(self.editor, display_text, url)
+
+    def _open_symbols_panel(self):
+        """Opens or brings to front the built-in Symbols & Special Characters Panel."""
+        if not hasattr(self, "symbols_panel") or self.symbols_panel is None:
+            from app.ui.symbols_panel import SymbolsPanel
+            parent_window = self.window() if self.window() else self
+            self.symbols_panel = SymbolsPanel(self.editor, parent=parent_window, theme=self._current_theme)
+        else:
+            self.symbols_panel.set_theme(self._current_theme)
+
+        self.symbols_panel.open_panel()
 
     # --- Page Setup & Margins Handlers ---
     def _on_page_size_changed(self, text: str):
