@@ -66,7 +66,11 @@ class WebSearchWorker(QThread):
 
     def run(self):
         try:
-            from ddgs import DDGS
+            try:
+                from ddgs import DDGS
+            except ImportError:
+                from duckduckgo_search import DDGS
+
             self.status.emit("Searching the web...")
             raw = list(DDGS(timeout=8).text(self.query, max_results=5, backend="duckduckgo"))
             if self._cancelled:
@@ -87,14 +91,18 @@ class WebSearchWorker(QThread):
                 return
             self.status.emit("Reading sources...")
             session = requests.Session()
-            session.headers.update({"User-Agent": "Skynotes/1.0 (source reading)", "Accept": "text/html,application/xhtml+xml"})
+            session.headers.update({
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.5",
+            })
             sources = []
             for item in candidates:
                 if self._cancelled:
                     self.cancelled.emit()
                     return
                 try:
-                    response = session.get(item["url"], timeout=(4, 7), allow_redirects=False, stream=True)
+                    response = session.get(item["url"], timeout=(4, 7), allow_redirects=True, stream=True)
                     if response.status_code not in range(200, 300) or "html" not in response.headers.get("Content-Type", "").lower():
                         response.close()
                         continue
@@ -118,6 +126,15 @@ class WebSearchWorker(QThread):
                         sources.append(item)
                 except (requests.RequestException, ValueError, UnicodeError):
                     continue
+
+            # Fallback to search snippets if full page extraction failed
+            if not sources and candidates:
+                for item in candidates:
+                    snippet = item.get("snippet", "").strip()
+                    if snippet:
+                        item["content"] = snippet
+                        sources.append(item)
+
             if sources:
                 if self._cancelled:
                     self.cancelled.emit()
