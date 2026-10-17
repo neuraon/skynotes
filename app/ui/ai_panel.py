@@ -650,7 +650,9 @@ class AIPanel(QFrame):
             note_data = {}
         selected, before, paragraph, after, excerpt = self._make_context(note_data)
         if action.id == "summarize" and not selected:
-            excerpt = (note_data.get("plain_text") or "")[:12000]
+            n_ctx = engine.get_n_ctx() if hasattr(engine, "get_n_ctx") else config.get("n_ctx", 2048)
+            char_budget = min(12000, max(2400, (n_ctx - 600) * 3))
+            excerpt = (note_data.get("plain_text") or "")[:char_budget]
             before = paragraph = after = ""
         if action.id == "humanize" and not (note_data.get("selected_text") or "").strip():
             QMessageBox.information(
@@ -709,7 +711,8 @@ class AIPanel(QFrame):
 
         # Launch Worker
         temp = config.get("temperature", 0.7)
-        self.worker = AIInferenceWorker(messages=messages, max_tokens=1024, temperature=temp)
+        max_tokens = 512 if action.id == "web_answer" else 1024
+        self.worker = AIInferenceWorker(messages=messages, max_tokens=max_tokens, temperature=temp)
         self.worker.token_received.connect(self._on_token_received)
         self.worker.finished.connect(self._on_inference_finished)
         self.worker.error.connect(self._on_inference_error)
@@ -771,12 +774,20 @@ class AIPanel(QFrame):
         QTimer.singleShot(60, self._update_send_enabled)
 
     def _on_inference_error(self, err: str):
+        print(f"[AIPanel] Inference error: {err}")
         tokens = get_tokens(self._current_theme)
+        if "exceed context window" in err.lower() or "context window" in err.lower():
+            err_msg = (
+                "The request exceeded the local model's context window. "
+                "Try increasing context length (n_ctx) in Model Settings or asking a shorter question."
+            )
+        else:
+            err_msg = "Couldn't complete the request. Please try again."
         self.chat_display.append(
             f"<br/><span style='color: {tokens.danger}; font-weight: 500;'>"
-            f"Couldn't complete the request. Please try again.</span><br/>"
+            f"{html.escape(err_msg)}</span><br/>"
         )
-        self._complete_conversation_turn("The request failed before a response was generated.", used_web=self._response_used_web)
+        self._complete_conversation_turn(f"The request failed: {err}", used_web=self._response_used_web)
         self.btn_send.setEnabled(True)
         self.btn_stop.setEnabled(False)
         self.btn_retry.setEnabled(bool(getattr(self, "_last_request", None)))

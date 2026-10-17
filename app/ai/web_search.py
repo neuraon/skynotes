@@ -119,12 +119,19 @@ class WebSearchWorker(QThread):
                         node.decompose()
                     root = soup.find("main") or soup.find("article") or soup.body or soup
                     content = "\n".join(line.strip() for line in root.stripped_strings if line.strip())
-                    content = re.sub(r"\n{3,}", "\n\n", content)[:5000]
+                    content = re.sub(r"\n{3,}", "\n\n", content)[:1200]
+                    if len(content) < 60 and item.get("snippet"):
+                        content = item["snippet"]
                     if content:
                         item["content"] = content
                         item["title"] = (soup.title.get_text(" ", strip=True) if soup.title else item["title"])[:240]
                         sources.append(item)
                 except (requests.RequestException, ValueError, UnicodeError):
+                    # If page fetching failed, fall back to candidate snippet
+                    snippet = item.get("snippet", "").strip()
+                    if snippet:
+                        item["content"] = snippet
+                        sources.append(item)
                     continue
 
             # Fallback to search snippets if full page extraction failed

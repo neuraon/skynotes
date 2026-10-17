@@ -96,6 +96,7 @@ class GGUFEngine:
                 else:
                     raise e
             self.current_model_path = str(path)
+            self.active_n_ctx = n_ctx
         finally:
             self.is_loading = False
 
@@ -116,6 +117,15 @@ class GGUFEngine:
             return Path(self.current_model_path).name
         return "No Model Loaded"
 
+    def get_n_ctx(self) -> int:
+        """Returns the active context window size in tokens."""
+        if self.model is not None and hasattr(self.model, "n_ctx"):
+            try:
+                return self.model.n_ctx()
+            except Exception:
+                pass
+        return getattr(self, "active_n_ctx", 2048)
+
     def stream_chat(
         self,
         messages: List[Dict[str, str]],
@@ -131,6 +141,28 @@ class GGUFEngine:
 
             if stop is None:
                 stop = ["</s>", "<|im_end|>", "<|endoftext|>"]
+
+            n_ctx = self.get_n_ctx()
+
+            # Estimate prompt tokens and clamp max_tokens to prevent context window overflow
+            try:
+                raw_text = "".join(m.get("content", "") for m in messages)
+                prompt_tokens = len(self.model.tokenize(raw_text.encode("utf-8", errors="ignore"))) + len(messages) * 16
+            except Exception:
+                raw_text = "".join(m.get("content", "") for m in messages)
+                prompt_tokens = len(raw_text) // 3
+
+            if prompt_tokens + max_tokens > n_ctx:
+                available = n_ctx - prompt_tokens - 16
+                if available >= 64:
+                    max_tokens = available
+                elif prompt_tokens >= n_ctx - 64:
+                    excess_chars = (prompt_tokens - (n_ctx - 256)) * 4
+                    for m in reversed(messages):
+                        if m.get("role") == "user" and len(m.get("content", "")) > excess_chars:
+                            m["content"] = m["content"][:-excess_chars] + "\n[Context trimmed to fit model window]"
+                            break
+                    max_tokens = max(64, min(max_tokens, 256))
 
             try:
                 stream = self.model.create_chat_completion(
@@ -152,9 +184,10 @@ class GGUFEngine:
                     prompt += f"{m.get('role', 'user').capitalize()}: {m.get('content', '')}\n"
                 prompt += "Assistant: "
 
+                fallback_max = max(64, min(max_tokens, n_ctx - 128))
                 stream = self.model(
                     prompt=prompt,
-                    max_tokens=max_tokens,
+                    max_tokens=fallback_max,
                     temperature=temperature,
                     stream=True,
                     stop=stop
