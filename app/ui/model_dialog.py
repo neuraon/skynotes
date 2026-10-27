@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
     QGraphicsDropShadowEffect, QSizePolicy
 )
 from PyQt6.QtCore import Qt, QSize, pyqtSignal, QThread, QTimer
-from PyQt6.QtGui import QIcon, QColor
+from PyQt6.QtGui import QColor
 from app.config import config, CONFIG_DIR
 from app.ai.gguf_engine import engine, LLAMA_CPP_AVAILABLE
 from app.ai.worker import ModelLoadWorker
