@@ -54,6 +54,9 @@ class InlineAIBar(QFrame):
 
         self.btn_close = QPushButton()
         self.btn_close.setFixedSize(22, 22)
+        self.btn_close.setToolTip("Close AI Copilot (Esc)")
+        self.btn_close.setAccessibleName("Close AI Copilot")
+        self.btn_close.setAccessibleDescription("Closes the AI Copilot bar")
         self.btn_close.clicked.connect(self.close_bar)
         header.addWidget(self.btn_close)
         layout.addLayout(header)
@@ -62,11 +65,14 @@ class InlineAIBar(QFrame):
         input_row = QHBoxLayout()
         self.txt_prompt = QLineEdit()
         self.txt_prompt.setPlaceholderText("Ask AI to write, rewrite, brainstorm, or edit... (Press Enter)")
+        self.txt_prompt.setAccessibleName("AI prompt input")
         self.txt_prompt.returnPressed.connect(self._on_enter_pressed)
         input_row.addWidget(self.txt_prompt)
 
         self.btn_submit = QPushButton("Generate")
         self.btn_submit.setObjectName("primaryButton")
+        self.btn_submit.setToolTip("Generate AI response for the prompt (Enter)")
+        self.btn_submit.setAccessibleName("Generate AI response")
         self.btn_submit.clicked.connect(self._generate_custom_prompt)
         input_row.addWidget(self.btn_submit)
 
@@ -87,6 +93,8 @@ class InlineAIBar(QFrame):
 
         for label, instruction in actions:
             btn = QPushButton(label)
+            btn.setToolTip(f"Prompt instruction: {instruction}")
+            btn.setAccessibleName(f"{label} quick action")
             btn.clicked.connect(lambda checked, ins=instruction: self._trigger_quick_action(ins))
             chips_row.addWidget(btn)
             self._chips_buttons.append(btn)
@@ -98,6 +106,7 @@ class InlineAIBar(QFrame):
         self.preview_box = QTextEdit()
         self.preview_box.setReadOnly(True)
         self.preview_box.setFixedHeight(120)
+        self.preview_box.setAccessibleName("AI generated text preview")
         self.preview_box.hide()
         layout.addWidget(self.preview_box)
 
@@ -106,15 +115,21 @@ class InlineAIBar(QFrame):
         self.btn_row.addStretch()
 
         self.btn_discard = QPushButton("Discard")
+        self.btn_discard.setToolTip("Discard generated response and close (Esc)")
+        self.btn_discard.setAccessibleName("Discard generated text")
         self.btn_discard.clicked.connect(self.close_bar)
         self.btn_row.addWidget(self.btn_discard)
 
         self.btn_retry = QPushButton("Try again")
+        self.btn_retry.setToolTip("Regenerate response with current prompt")
+        self.btn_retry.setAccessibleName("Regenerate response")
         self.btn_retry.clicked.connect(self._retry_generation)
         self.btn_row.addWidget(self.btn_retry)
 
         self.btn_accept = QPushButton("Insert into note")
         self.btn_accept.setObjectName("primaryButton")
+        self.btn_accept.setToolTip("Insert generated response into note")
+        self.btn_accept.setAccessibleName("Insert generated text into note")
         self.btn_accept.clicked.connect(self._accept_generation)
         self.btn_row.addWidget(self.btn_accept)
 
