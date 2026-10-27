@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QGraphicsDropShadowEffect,
 )
 from PyQt6.QtCore import Qt, QPoint, pyqtSignal, QEvent
-from PyQt6.QtGui import QColor, QKeyEvent
+from PyQt6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath
 
 from app.ui.icons import get_fa_icon, get_zoom_icon
 from app.ui.style import get_tokens
@@ -199,12 +199,14 @@ class DesktopMenuSeparator(QFrame):
         self.line.setStyleSheet(f"background-color: {tokens.border_subtle}; border: none;")
 
 
+SHADOW_MARGIN = 0
+
+
 class DesktopDropdownMenu(QFrame):
     """
     Professional desktop application dropdown menu:
-    - 4px border radius
+    - 6px border radius
     - 1px border
-    - Soft elevation shadow: 0 8px 24px rgba(0,0,0,0.28)
     - Content-aware width
     - Vertical padding: 6px
     - Positioned directly underneath corresponding menubar item
@@ -217,21 +219,23 @@ class DesktopDropdownMenu(QFrame):
 
     def __init__(self, theme: str = "dark", parent: Optional[QWidget] = None, width: int = 280):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setObjectName("desktopDropdownMenu")
-        self.setFixedWidth(width)
         self._current_theme = theme
         self.items: List[DesktopMenuItem] = []
         self._selected_idx: int = -1
+        self._content_width = width
 
-        # Professional floating-menu shadow: 0 8px 24px rgba(0,0,0,0.28)
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(24)
-        shadow.setXOffset(0)
-        shadow.setYOffset(8)
-        shadow.setColor(QColor(0, 0, 0, 71))
-        self.setGraphicsEffect(shadow)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
 
-        self._layout = QVBoxLayout(self)
+        self.container = QFrame(self)
+        self.container.setObjectName("desktopMenuContainer")
+        self.container.setFixedWidth(width)
+        outer_layout.addWidget(self.container)
+
+        self._layout = QVBoxLayout(self.container)
         self._layout.setContentsMargins(4, 6, 4, 6)
         self._layout.setSpacing(1)
 
@@ -240,16 +244,17 @@ class DesktopDropdownMenu(QFrame):
     def apply_theme(self, theme: str):
         self._current_theme = theme
         tokens = get_tokens(theme)
-        self.setStyleSheet(f"""
-            QFrame#desktopDropdownMenu {{
+        self.setStyleSheet("background: transparent; border: none;")
+        self.container.setStyleSheet(f"""
+            QFrame#desktopMenuContainer {{
                 background-color: {tokens.bg_surface_elevated};
                 border: 1px solid {tokens.border_medium};
-                border-radius: 4px;
+                border-radius: 6px;
             }}
         """)
         for item in self.items:
             item.apply_theme(theme)
-        for child in self.findChildren(DesktopMenuSeparator):
+        for child in self.container.findChildren(DesktopMenuSeparator):
             child.apply_theme(theme)
 
     def add_command(
@@ -274,7 +279,7 @@ class DesktopDropdownMenu(QFrame):
             checkable=checkable,
             checked=checked,
             custom_text_color=custom_text_color,
-            parent=self,
+            parent=self.container,
         )
         item.apply_theme(self._current_theme)
         self._layout.addWidget(item)
@@ -282,7 +287,7 @@ class DesktopDropdownMenu(QFrame):
         return item
 
     def add_separator(self) -> DesktopMenuSeparator:
-        sep = DesktopMenuSeparator(self._current_theme, self)
+        sep = DesktopMenuSeparator(self._current_theme, self.container)
         self._layout.addWidget(sep)
         return sep
 
@@ -354,8 +359,8 @@ class DesktopDropdownMenu(QFrame):
         ph = self.height()
 
         btn_global = trigger_btn.mapToGlobal(QPoint(0, trigger_btn.height()))
-        x = btn_global.x()
-        y = btn_global.y() + 1
+        x = btn_global.x() - SHADOW_MARGIN
+        y = btn_global.y() + 1 - SHADOW_MARGIN
 
         if win:
             win_geo = win.geometry()
@@ -366,14 +371,14 @@ class DesktopDropdownMenu(QFrame):
             win_top = win_tl.y()
 
             # Clamp right
-            if x + pw > win_right:
-                x = max(win_left + 4, win_right - pw - 4)
+            if x + pw - SHADOW_MARGIN > win_right:
+                x = max(win_left - SHADOW_MARGIN + 4, win_right - pw + SHADOW_MARGIN - 4)
 
             # Clamp bottom
-            if y + ph > win_bottom:
+            if y + ph - SHADOW_MARGIN > win_bottom:
                 # If overflowing bottom, open upward from button
                 btn_top = trigger_btn.mapToGlobal(QPoint(0, 0)).y()
-                y = max(win_top + 4, btn_top - ph - 1)
+                y = max(win_top - SHADOW_MARGIN + 4, btn_top - ph + SHADOW_MARGIN - 1)
 
         self.move(x, y)
         self.show()

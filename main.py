@@ -9,8 +9,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 def main():
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import Qt, QTimer, qInstallMessageHandler
+        from PyQt6.QtWidgets import QApplication, QMenu
+        from PyQt6.QtCore import Qt, QTimer, qInstallMessageHandler, QObject, QEvent
         from PyQt6.QtGui import QIcon, QFont
         from app.ui.main_window import MainWindow
     except ImportError:
@@ -32,6 +32,22 @@ def main():
     app.setApplicationName("SkyNotes by Neuraon")
     app.setOrganizationName("Neuraon")
     app.setFont(QFont("Segoe UI", 10))
+
+    class DropdownTranslucencyFilter(QObject):
+        """Global safety net ensuring all popup menus and combobox popups have translucent background."""
+
+        def eventFilter(self, watched, event):
+            if event.type() in (QEvent.Type.Show, QEvent.Type.Polish):
+                if isinstance(watched, QMenu):
+                    if not watched.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+                        watched.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                elif watched.__class__.__name__ == "QComboBoxPrivateContainer":
+                    if not watched.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+                        watched.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            return super().eventFilter(watched, event)
+
+    translucency_filter = DropdownTranslucencyFilter(app)
+    app.installEventFilter(translucency_filter)
 
     def _qt_message_handler(_mode, _context, message):
         if message == "QFont::setPointSize: Point size <= 0 (-1), must be greater than 0":

@@ -464,12 +464,6 @@ class ModelDialog(QDialog):
                 border-radius: 8px;
             }}
         """)
-        rec_shadow = QGraphicsDropShadowEffect(self.rec_parent_card)
-        rec_shadow.setBlurRadius(16)
-        rec_shadow.setXOffset(0)
-        rec_shadow.setYOffset(4)
-        rec_shadow.setColor(QColor(0, 0, 0, 64))  # 0 4px 16px rgba(0,0,0,0.25)
-        self.rec_parent_card.setGraphicsEffect(rec_shadow)
 
         parent_card_layout = QVBoxLayout(self.rec_parent_card)
         parent_card_layout.setContentsMargins(16, 14, 16, 14)
@@ -540,14 +534,6 @@ class ModelDialog(QDialog):
             """)
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             card.setMinimumHeight(70)
-
-            # Lighter subtle shadow for cards
-            card_shadow = QGraphicsDropShadowEffect(card)
-            card_shadow.setBlurRadius(8)
-            card_shadow.setXOffset(0)
-            card_shadow.setYOffset(2)
-            card_shadow.setColor(QColor(0, 0, 0, 30))
-            card.setGraphicsEffect(card_shadow)
 
             card_layout = QHBoxLayout(card)
             card_layout.setContentsMargins(16, 12, 16, 12)  # Card internal padding: 14-16px
@@ -693,12 +679,6 @@ class ModelDialog(QDialog):
                 border-radius: 8px;
             }}
         """)
-        adv_shadow = QGraphicsDropShadowEffect(self.adv_parent_card)
-        adv_shadow.setBlurRadius(16)
-        adv_shadow.setXOffset(0)
-        adv_shadow.setYOffset(4)
-        adv_shadow.setColor(QColor(0, 0, 0, 64))  # 0 4px 16px rgba(0,0,0,0.25)
-        self.adv_parent_card.setGraphicsEffect(adv_shadow)
 
         adv_card_layout = QVBoxLayout(self.adv_parent_card)
         adv_card_layout.setContentsMargins(16, 14, 16, 14)

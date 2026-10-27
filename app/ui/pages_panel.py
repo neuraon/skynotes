@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import (
     QToolButton, QScrollArea, QWidget, QGraphicsDropShadowEffect
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QPoint, QSize
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QPainter, QPainterPath
 from app.ui.style import get_tokens
 from app.ui.icons import get_fa_icon
 
@@ -36,6 +36,7 @@ class PageRowWidget(QWidget):
             item = self.layout.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.setParent(None)
                 w.deleteLater()
 
     def _render_normal(self):
@@ -76,7 +77,8 @@ class PageRowWidget(QWidget):
                 border-color: {tokens.border_medium};
             }}
             QPushButton:focus {{
-                border: 2px solid {tokens.border_focus};
+                border: 1px solid {tokens.border_focus};
+                outline: none;
             }}
         """)
         self.btn_jump.clicked.connect(lambda: self.jump_clicked.emit(self.page_index))
@@ -109,7 +111,8 @@ class PageRowWidget(QWidget):
                 border: 1px solid {tokens.danger if can_delete else 'transparent'};
             }}
             QToolButton:focus {{
-                border: 2px solid {tokens.border_focus};
+                border: 1px solid {tokens.border_focus};
+                outline: none;
             }}
         """)
         self.btn_delete.clicked.connect(self._on_delete_clicked)
@@ -158,7 +161,8 @@ class PageRowWidget(QWidget):
                 background-color: {tokens.danger_hover};
             }}
             QPushButton:focus {{
-                border: 2px solid {tokens.border_focus};
+                border: 1px solid {tokens.border_focus};
+                outline: none;
             }}
         """)
         btn_confirm.clicked.connect(lambda: self.delete_clicked.emit(self.page_index))
@@ -180,7 +184,8 @@ class PageRowWidget(QWidget):
                 background-color: {tokens.bg_surface_active};
             }}
             QPushButton:focus {{
-                border: 2px solid {tokens.border_focus};
+                border: 1px solid {tokens.border_focus};
+                outline: none;
             }}
         """)
         btn_cancel.clicked.connect(self._render_normal)
@@ -189,14 +194,22 @@ class PageRowWidget(QWidget):
         btn_row.addStretch()
         vbox.addLayout(btn_row)
 
+        confirm_box.setObjectName("pageConfirmBox")
         confirm_box.setStyleSheet(f"""
-            QWidget {{
+            QFrame#pageConfirmBox {{
                 background-color: {tokens.bg_surface_elevated};
-                border: 1px solid {tokens.border_focus};
+                border: 1px solid {tokens.border_medium};
                 border-radius: 6px;
+            }}
+            QLabel {{
+                background: transparent;
+                border: none;
             }}
         """)
         self.layout.addWidget(confirm_box)
+
+
+SHADOW_MARGIN = 0
 
 
 class PagesPanel(QFrame):
@@ -209,24 +222,25 @@ class PagesPanel(QFrame):
     def __init__(self, editor, parent=None):
         # Configure as a lightweight floating popup window
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.editor = editor
         self._current_theme = "dark"
         self.setObjectName("pagesPopoverPanel")
-        self.setFixedWidth(280)
-        self.setMaximumHeight(420)
 
-        # Elegant drop shadow
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(20)
-        shadow.setXOffset(0)
-        shadow.setYOffset(6)
-        shadow.setColor(QColor(0, 0, 0, 70))
-        self.setGraphicsEffect(shadow)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        self.container = QFrame(self)
+        self.container.setObjectName("pagesContainer")
+        self.container.setFixedWidth(280)
+        self.container.setMaximumHeight(420)
+        outer_layout.addWidget(self.container)
 
         self._init_ui()
 
     def _init_ui(self):
-        main_layout = QVBoxLayout(self)
+        main_layout = QVBoxLayout(self.container)
         main_layout.setContentsMargins(10, 10, 10, 10)
         main_layout.setSpacing(8)
 
@@ -237,7 +251,7 @@ class PagesPanel(QFrame):
         h_layout.setSpacing(6)
 
         self.lbl_title = QLabel("Pages")
-        self.lbl_title.setStyleSheet("font-size: 13px; font-weight: 700;")
+        self.lbl_title.setStyleSheet("font-size: 13px; font-weight: 700; background: transparent; border: none;")
         h_layout.addWidget(self.lbl_title)
 
         self.lbl_badge = QLabel("1 page")
@@ -289,10 +303,11 @@ class PagesPanel(QFrame):
         tokens = get_tokens(theme)
         self.btn_close.setIcon(get_fa_icon("xmark", theme, 12))
         self.btn_add.setIcon(get_fa_icon("plus", theme, 14))
-        self.setStyleSheet(f"""
-            QFrame#pagesPopoverPanel {{
-                background-color: {tokens.bg_surface};
-                border: 1px solid {tokens.border_focus};
+        self.setStyleSheet("background: transparent; border: none;")
+        self.container.setStyleSheet(f"""
+            QFrame#pagesContainer {{
+                background-color: {tokens.bg_surface_elevated};
+                border: 1px solid {tokens.border_medium};
                 border-radius: 8px;
             }}
             QScrollArea {{
@@ -316,48 +331,53 @@ class PagesPanel(QFrame):
                 height: 0px;
             }}
         """)
-        self.lbl_title.setStyleSheet(f"color: {tokens.text_primary}; font-size: 13px; font-weight: 700;")
+        self.lbl_title.setStyleSheet(f"color: {tokens.text_primary}; font-size: 13px; font-weight: 700; background: transparent; border: none;")
         self.lbl_badge.setStyleSheet(f"""
-            color: {tokens.text_muted};
+            color: {tokens.text_secondary};
             font-size: 11px;
+            font-weight: 600;
             background-color: {tokens.bg_surface_hover};
+            border: 1px solid {tokens.border_medium};
             border-radius: 4px;
-            padding: 2px 6px;
+            padding: 1px 6px;
         """)
         self.btn_close.setStyleSheet(f"""
             QToolButton {{
                 background: transparent;
-                color: {tokens.text_muted};
-                font-size: 16px;
-                border: none;
+                border: 1px solid transparent;
                 border-radius: 4px;
+                color: {tokens.text_muted};
             }}
             QToolButton:hover {{
-                background: {tokens.bg_surface_hover};
+                background-color: {tokens.bg_surface_hover};
+                border-color: {tokens.border_medium};
                 color: {tokens.text_primary};
-            }}
-            QToolButton:focus {{
-                border: 2px solid {tokens.border_focus};
             }}
         """)
         self.btn_add.setStyleSheet(f"""
             QPushButton {{
-                background-color: {tokens.bg_surface_elevated};
-                color: {tokens.accent};
+                background-color: {tokens.bg_surface_hover};
+                color: {tokens.text_primary};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 6px;
                 font-size: 12px;
                 font-weight: 600;
-                border: 1px dashed {tokens.border_medium};
-                border-radius: 6px;
+                padding: 0 12px;
             }}
             QPushButton:hover {{
-                background-color: {tokens.bg_surface_hover};
-                border-color: {tokens.accent};
+                background-color: {tokens.bg_surface_active};
+                border-color: {tokens.border_focus};
                 color: {tokens.text_primary};
             }}
-            QPushButton:focus {{
-                border: 2px solid {tokens.border_focus};
+            QPushButton:pressed {{
+                background-color: {tokens.action_primary_pressed};
+                color: #ffffff;
             }}
         """)
+        self.refresh()
+
+    def apply_theme(self, theme: str):
+        self.set_theme(theme)
 
     def refresh(self):
         """Re-render all page rows reading live from editor.pages.
@@ -379,6 +399,7 @@ class PagesPanel(QFrame):
             item = self.list_layout.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.setParent(None)
                 w.deleteLater()
 
         # Build each row directly from ordered pages list
@@ -416,7 +437,7 @@ class PagesPanel(QFrame):
         """Display the popover anchored neatly at the requested position."""
         self.refresh()
         self.adjustSize()
-        self.move(global_pos)
+        self.move(global_pos.x() - SHADOW_MARGIN, global_pos.y() - SHADOW_MARGIN)
         self.show()
         self.raise_()
         self.activateWindow()

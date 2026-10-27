@@ -18,3 +18,4 @@ __pycache__/
 *.log
 /output/
 powershell.cmd
+.revert_backup/

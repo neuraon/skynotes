@@ -92,6 +92,7 @@ class ColorPaletteWidget(QWidget):
         self.set_theme("dark")
 
     def _init_ui(self):
+        self.setObjectName("colorPaletteWidget")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
@@ -151,6 +152,14 @@ class ColorPaletteWidget(QWidget):
         """Applies dynamic theme styling using semantic design tokens."""
         self._current_theme = theme
         tokens = get_tokens(theme)
+
+        self.setStyleSheet(f"""
+            QWidget#colorPaletteWidget {{
+                background-color: {tokens.bg_surface};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 8px;
+            }}
+        """)
 
         self.btn_auto.setStyleSheet(f"""
             QPushButton {{
@@ -265,6 +274,7 @@ class ColorPaletteMenu(QMenu):
 
     def __init__(self, mode="text", parent=None):
         super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.mode = mode
         self.setObjectName("colorPaletteMenu")
 
@@ -280,10 +290,9 @@ class ColorPaletteMenu(QMenu):
         tokens = get_tokens(theme)
         self.setStyleSheet(f"""
             QMenu#colorPaletteMenu {{
-                background-color: {tokens.bg_surface};
-                border: 1px solid {tokens.border_medium};
-                border-radius: 8px;
-                padding: 2px;
+                background-color: transparent;
+                border: none;
+                padding: 0px;
             }}
         """)
         self.palette_widget.set_theme(theme)

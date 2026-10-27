@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QGraphicsDropShadowEffect,
 )
 from PyQt6.QtCore import Qt, QPoint, pyqtSignal
-from PyQt6.QtGui import QColor, QKeyEvent
+from PyQt6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath
 
 from app.ui.icons import get_fa_icon
 from app.ui.style import get_tokens
@@ -175,13 +175,15 @@ class SkynotesMenuSeparator(QFrame):
         self.line.setStyleSheet(f"background-color: {tokens.border_subtle}; border: none;")
 
 
+SHADOW_MARGIN = 0
+
+
 class SkynotesDropdownMenu(QFrame):
     """
     Standard compact desktop application menu popup:
     - Width: 280px (industry standard desktop popup width)
     - Border radius: 8px
     - Subtle 1px border
-    - Soft elevation shadow: 0 8px 24px rgba(0,0,0,0.25)
     - Clamped to application window boundaries
     - Keyboard navigation (Up/Down/Tab/Enter/Escape)
     - Click-outside auto-dismissal
@@ -189,21 +191,24 @@ class SkynotesDropdownMenu(QFrame):
 
     def __init__(self, theme: str = "dark", parent: Optional[QWidget] = None, width: int = 280):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setObjectName("skynotesDropdownMenu")
-        self.setFixedWidth(width)
         self._current_theme = theme
         self.items: List[SkynotesMenuItem] = []
         self._selected_idx: int = -1
+        self._content_width = width
 
-        # Professional soft shadow: 0 8px 24px rgba(0,0,0,0.25)
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(24)
-        shadow.setXOffset(0)
-        shadow.setYOffset(8)
-        shadow.setColor(QColor(0, 0, 0, 64))
-        self.setGraphicsEffect(shadow)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
 
-        self._layout = QVBoxLayout(self)
+        # Card container with smooth anti-aliased rounded corners and subtle border
+        self.container = QFrame(self)
+        self.container.setObjectName("menuContainer")
+        self.container.setFixedWidth(width)
+        outer_layout.addWidget(self.container)
+
+        self._layout = QVBoxLayout(self.container)
         self._layout.setContentsMargins(6, 6, 6, 6)
         self._layout.setSpacing(2)
 
@@ -212,9 +217,9 @@ class SkynotesDropdownMenu(QFrame):
     def apply_theme(self, theme: str):
         self._current_theme = theme
         tokens = get_tokens(theme)
-        obj_name = self.objectName() or "skynotesDropdownMenu"
-        self.setStyleSheet(f"""
-            QFrame#{obj_name}, QFrame#skynotesDropdownMenu, QFrame#newDropdownMenu {{
+        self.setStyleSheet("background: transparent; border: none;")
+        self.container.setStyleSheet(f"""
+            QFrame#menuContainer {{
                 background-color: {tokens.bg_surface_elevated};
                 border: 1px solid {tokens.border_medium};
                 border-radius: 8px;
@@ -222,7 +227,7 @@ class SkynotesDropdownMenu(QFrame):
         """)
         for item in self.items:
             item.apply_theme(theme)
-        for child in self.findChildren(SkynotesMenuSeparator):
+        for child in self.container.findChildren(SkynotesMenuSeparator):
             child.apply_theme(theme)
 
     def add_item(
@@ -243,7 +248,7 @@ class SkynotesDropdownMenu(QFrame):
             callback=callback,
             enabled=enabled,
             custom_text_color=custom_text_color,
-            parent=self,
+            parent=self.container,
         )
         item.apply_theme(self._current_theme)
         self._layout.addWidget(item)
@@ -251,7 +256,7 @@ class SkynotesDropdownMenu(QFrame):
         return item
 
     def add_separator(self) -> SkynotesMenuSeparator:
-        sep = SkynotesMenuSeparator(self._current_theme, self)
+        sep = SkynotesMenuSeparator(self._current_theme, self.container)
         self._layout.addWidget(sep)
         return sep
 
@@ -310,8 +315,8 @@ class SkynotesDropdownMenu(QFrame):
         anchor_global = anchor_widget.mapToGlobal(anchor_widget.rect().topLeft())
         anchor_w = anchor_widget.width()
 
-        x = anchor_global.x() + anchor_w + gap
-        y = anchor_global.y()
+        x = anchor_global.x() + anchor_w + gap - SHADOW_MARGIN
+        y = anchor_global.y() - SHADOW_MARGIN
 
         self._clamp_and_show(x, y, pw, ph, anchor_global, anchor_w, gap, win)
 
@@ -324,8 +329,8 @@ class SkynotesDropdownMenu(QFrame):
         pw = self.width()
         ph = self.height()
 
-        x = global_pos.x()
-        y = global_pos.y()
+        x = global_pos.x() - SHADOW_MARGIN
+        y = global_pos.y() - SHADOW_MARGIN
 
         self._clamp_and_show(x, y, pw, ph, global_pos, 0, gap, win)
 
@@ -349,17 +354,17 @@ class SkynotesDropdownMenu(QFrame):
             win_top = win_tl.y()
 
             # If overflowing right, flip to left side of trigger
-            if x + pw > win_right:
+            if x + pw - SHADOW_MARGIN > win_right:
                 if origin_w > 0:
-                    x = origin_pt.x() - pw - gap
+                    x = origin_pt.x() - pw - gap + SHADOW_MARGIN
                 else:
-                    x = win_right - pw - gap
-                if x < win_left:
-                    x = win_left + gap
+                    x = win_right - pw - gap + SHADOW_MARGIN
+                if x < win_left - SHADOW_MARGIN:
+                    x = win_left - SHADOW_MARGIN + gap
 
             # If overflowing bottom, shift upward
-            if y + ph > win_bottom:
-                y = max(win_top + gap, win_bottom - ph - gap)
+            if y + ph - SHADOW_MARGIN > win_bottom:
+                y = max(win_top - SHADOW_MARGIN + gap, win_bottom - ph - gap + SHADOW_MARGIN)
 
         self.move(x, y)
         self.show()

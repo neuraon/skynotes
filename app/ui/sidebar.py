@@ -112,7 +112,7 @@ class InlineRenameEdit(QLineEdit):
             QLineEdit {{
                 background-color: {tokens.bg_input};
                 color: {tokens.text_primary};
-                border: 1.5px solid {border_color};
+                border: 1px solid {border_color};
                 border-radius: 4px;
                 padding: 2px 6px;
                 min-height: 20px;
@@ -653,7 +653,8 @@ class FileItemWidget(QFrame):
             border = "1px solid transparent"
             border_left = "3px solid transparent"
 
-        focus_ring = f"outline: 1.5px solid {tokens.border_focus};" if self.hasFocus() else "outline: none;"
+        if self.hasFocus():
+            border = f"1px solid {tokens.border_focus}"
 
         self.setStyleSheet(f"""
             QFrame#fileItemWidget {{
@@ -661,7 +662,7 @@ class FileItemWidget(QFrame):
                 border: {border};
                 border-left: {border_left};
                 border-radius: {UI.RADIUS_MD}px;
-                {focus_ring}
+                outline: none;
             }}
             QToolButton {{
                 background-color: transparent;
@@ -1232,7 +1233,7 @@ class NotesSidebar(QFrame):
                 font-size: 12px;
             }}
             QLineEdit:focus {{
-                border: 1.5px solid {tokens.border_focus};
+                border: 1px solid {tokens.border_focus};
             }}
         """)
 

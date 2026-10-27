@@ -387,8 +387,7 @@ class PageBorderDialog(QDialog):
         self.setStyleSheet(f"""
             QDialog {{
                 background-color: {tokens.bg_surface};
-                border: 1px solid {tokens.border_medium};
-                border-radius: {CORNER_RADIUS}px;
+                color: {tokens.text_primary};
             }}
         """)
 

@@ -691,6 +691,7 @@ class RichTextEditWithAI(QTextEdit):
 
     def contextMenuEvent(self, event):
         menu = self.createStandardContextMenu()
+        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         cursor = self.textCursor()
         selected = cursor.selectedText().strip()
 
@@ -701,6 +702,7 @@ class RichTextEditWithAI(QTextEdit):
 
         # AI Submenu
         ai_menu = QMenu("✨ AI Writing Tools", self)
+        ai_menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         act_ask = ai_menu.addAction("✨ Ask AI Copilot (Ctrl+K)")
         act_ask.triggered.connect(lambda: self.ai_requested.emit(selected, self.toPlainText()))
 
@@ -986,7 +988,10 @@ class MultiPageCardWidget(QFrame):
 
             if has_border and draw_this_page:
                 pos_mode = border_cfg.get("position", "page_edge")
-                dist_mm = float(border_cfg.get("distance_mm", 10.0 if pos_mode == "page_edge" else 2.0))
+                raw_dist = border_cfg.get("distance_mm")
+                if raw_dist is None:
+                    raw_dist = border_cfg.get("inset_mm") or border_cfg.get("inset")
+                dist_mm = float(raw_dist if raw_dist is not None else (10.0 if pos_mode == "page_edge" else 2.0))
 
                 if pos_mode == "text_area":
                     # Follows the document's configured margins
@@ -1130,19 +1135,22 @@ class DocumentEditor(QWidget):
         info_layout.addWidget(self.lbl_doc_name)
 
         self.sep_doc_name = QFrame()
-        self.sep_doc_name.setFrameShape(QFrame.Shape.VLine)
+        self.sep_doc_name.setFrameShape(QFrame.Shape.NoFrame)
+        self.sep_doc_name.setFixedWidth(1)
         info_layout.addWidget(self.sep_doc_name)
 
         self.lbl_page_size = QLabel("A4")
         info_layout.addWidget(self.lbl_page_size)
         self.sep_page_size = QFrame()
-        self.sep_page_size.setFrameShape(QFrame.Shape.VLine)
+        self.sep_page_size.setFrameShape(QFrame.Shape.NoFrame)
+        self.sep_page_size.setFixedWidth(1)
         info_layout.addWidget(self.sep_page_size)
 
         self.lbl_margins = QLabel("Normal Margins")
         info_layout.addWidget(self.lbl_margins)
         self.sep_margins = QFrame()
-        self.sep_margins.setFrameShape(QFrame.Shape.VLine)
+        self.sep_margins.setFrameShape(QFrame.Shape.NoFrame)
+        self.sep_margins.setFixedWidth(1)
         info_layout.addWidget(self.sep_margins)
 
         self.lbl_page_info = QToolButton()
@@ -1153,14 +1161,16 @@ class DocumentEditor(QWidget):
         info_layout.addWidget(self.lbl_page_info)
 
         self.sep_page_status = QFrame()
-        self.sep_page_status.setFrameShape(QFrame.Shape.VLine)
+        self.sep_page_status.setFrameShape(QFrame.Shape.NoFrame)
+        self.sep_page_status.setFixedWidth(1)
         info_layout.addWidget(self.sep_page_status)
 
         self.lbl_stats = QLabel("0 words  |  0 characters")
         info_layout.addWidget(self.lbl_stats)
 
         self.sep_status = QFrame()
-        self.sep_status.setFrameShape(QFrame.Shape.VLine)
+        self.sep_status.setFrameShape(QFrame.Shape.NoFrame)
+        self.sep_status.setFixedWidth(1)
         info_layout.addWidget(self.sep_status)
 
         self.lbl_status = QLabel("✓  Saved")
@@ -1170,7 +1180,8 @@ class DocumentEditor(QWidget):
 
         # Separator
         self.sep_zoom = QFrame()
-        self.sep_zoom.setFrameShape(QFrame.Shape.VLine)
+        self.sep_zoom.setFrameShape(QFrame.Shape.NoFrame)
+        self.sep_zoom.setFixedWidth(1)
         info_layout.addWidget(self.sep_zoom)
 
         # Zoom Controls (Word-style: Perfect 24x24 Squares)
@@ -1194,6 +1205,7 @@ class DocumentEditor(QWidget):
         self.btn_zoom_pct.setFixedHeight(24)
         self.btn_zoom_pct.setToolTip("Click for Zoom Presets or Reset (Ctrl+0)")
         self.zoom_menu = QMenu(self)
+        self.zoom_menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._build_zoom_menu()
         slider_action = QWidgetAction(self.zoom_menu)
         slider_action.setText("Zoom Slider")

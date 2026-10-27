@@ -119,7 +119,7 @@ class MainWindow(QMainWindow):
 
         # 5. Main Horizontal Splitter (with visible draggable handles)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.splitter.setHandleWidth(6)
+        self.splitter.setHandleWidth(1)
         self.splitter.addWidget(self.sidebar)
         self.splitter.addWidget(self.editor)
         self.splitter.addWidget(self.ai_panel)
@@ -768,20 +768,38 @@ class MainWindow(QMainWindow):
         }
 
     def _on_insert_ai_text(self, text: str):
-        cursor = getattr(self.ai_panel, "_target_cursor", None)
-        cursor = cursor or self.editor.text_edit.textCursor()
+        if not self.editor or not hasattr(self.editor, "text_edit"):
+            return
+        target = getattr(self.ai_panel, "_target_cursor", None)
+        if target and target.document() == self.editor.text_edit.document():
+            cursor = target
+            if cursor.hasSelection():
+                cursor.clearSelection()
+        else:
+            cursor = self.editor.text_edit.textCursor()
+
+        if not cursor.atStart() and not cursor.atBlockStart():
+            cursor.insertText("\n\n")
+
         cursor.insertText(text)
         self.editor.text_edit.setTextCursor(cursor)
         self.editor.text_edit.setFocus()
+        self.ai_panel._target_cursor = None
         self.status_bar.showMessage("AI response inserted into document.", 2500)
 
     def _on_replace_ai_selection(self, text: str):
+        if not self.editor or not hasattr(self.editor, "text_edit"):
+            return
         cursor = getattr(self.ai_panel, "_target_cursor", None)
-        if not cursor or not cursor.hasSelection():
+        if not cursor or not cursor.hasSelection() or cursor.document() != self.editor.text_edit.document():
+            cursor = self.editor.text_edit.textCursor()
+        if not cursor.hasSelection():
+            self.status_bar.showMessage("No text selected to replace.", 2500)
             return
         cursor.insertText(text)
         self.editor.text_edit.setTextCursor(cursor)
         self.editor.text_edit.setFocus()
+        self.ai_panel._target_cursor = None
         self.status_bar.showMessage("Selection replaced with AI suggestion.", 2500)
 
     def _trigger_ai_panel_task(self, task_type: str):

@@ -118,6 +118,7 @@ class FontPopoverContent(QWidget):
         self.apply_theme(theme)
 
     def _init_ui(self):
+        self.setObjectName("fontPopoverContent")
         self.setFixedSize(260, 320)
 
         layout = QVBoxLayout(self)
@@ -325,8 +326,10 @@ class FontPopoverContent(QWidget):
         self.btn_add_local_font.setIcon(get_fa_icon("plus", theme, 12))
 
         self.setStyleSheet(f"""
-            QWidget {{
+            QWidget#fontPopoverContent {{
                 background-color: {t.bg_surface};
+                border: 1px solid {t.border_medium};
+                border-radius: 8px;
                 color: {t.text_primary};
                 font-family: 'Segoe UI', -apple-system, sans-serif;
             }}
@@ -386,6 +389,7 @@ class FontPopover(QMenu):
 
     def __init__(self, current_font: str = "Segoe UI", theme: str = "dark", parent=None):
         super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setObjectName("fontPopoverMenu")
         self.content = FontPopoverContent(current_font=current_font, theme=theme, parent=self)
         self.content.font_selected.connect(self._on_font_selected)
@@ -406,10 +410,9 @@ class FontPopover(QMenu):
         t = get_tokens(theme)
         self.setStyleSheet(f"""
             QMenu#fontPopoverMenu {{
-                background-color: {t.bg_surface};
-                border: 1px solid {t.border_medium};
-                border-radius: 10px;
-                padding: 2px;
+                background-color: transparent;
+                border: none;
+                padding: 0px;
             }}
         """)
         self.content.apply_theme(theme)

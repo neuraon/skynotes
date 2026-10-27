@@ -462,6 +462,7 @@ class RibbonBar(QToolBar):
         self.btn_change_case.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_change_case.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         case_menu = QMenu(self)
+        case_menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         case_menu.addAction("UPPERCASE", lambda: self._change_case("upper"))
         case_menu.addAction("lowercase", lambda: self._change_case("lower"))
         case_menu.addAction("Capitalize Each Word", lambda: self._change_case("capitalize_each_word"))
@@ -479,6 +480,7 @@ class RibbonBar(QToolBar):
         self.btn_line_spacing.setToolTip("Line & Paragraph Spacing")
         self.btn_line_spacing.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         spacing_menu = QMenu(self)
+        spacing_menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         spacing_menu.addAction("1.0 (Single Spacing)", lambda: self._set_line_spacing(1.0))
         spacing_menu.addAction("1.15 (Standard)", lambda: self._set_line_spacing(1.15))
         spacing_menu.addAction("1.5 (1.5 Lines)", lambda: self._set_line_spacing(1.5))
@@ -620,6 +622,7 @@ class RibbonBar(QToolBar):
         self.zoom_combo.hide()
 
         self.page_setup_menu = QMenu(self)
+        self.page_setup_menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.page_setup_content = QWidget()
         self.page_setup_content.setObjectName("pageSetupContent")
         self.page_setup_content.setFixedWidth(276)
@@ -671,15 +674,6 @@ class RibbonBar(QToolBar):
         popup_action = QWidgetAction(self.page_setup_menu)
         popup_action.setDefaultWidget(self.page_setup_content)
         self.page_setup_menu.addAction(popup_action)
-        # Keep the required compact radius local to this one popover. The app-wide
-        # menu style remains unchanged for every other menu.
-        self.page_setup_menu.setStyleSheet("QMenu { border-radius: 4px; }")
-        popup_shadow = QGraphicsDropShadowEffect(self.page_setup_menu)
-        popup_shadow.setBlurRadius(18)
-        popup_shadow.setXOffset(0)
-        popup_shadow.setYOffset(4)
-        popup_shadow.setColor(QColor(0, 0, 0, 45))
-        self.page_setup_menu.setGraphicsEffect(popup_shadow)
         self.btn_page_setup = QToolButton(self)
         self.btn_page_setup.setObjectName("btnPageSetup")
         self.btn_page_setup.setText("A4")
@@ -1280,6 +1274,7 @@ class RibbonBar(QToolBar):
             parent_window = self.window() if self.window() else self
             self.symbols_panel = SymbolsPanel(self.editor, parent=parent_window, theme=self._current_theme)
         else:
+            self.symbols_panel.editor = self.editor
             self.symbols_panel.set_theme(self._current_theme)
 
         self.symbols_panel.open_panel()
@@ -1333,12 +1328,20 @@ class RibbonBar(QToolBar):
 
     def _style_page_setup_popup(self, theme: str):
         tokens = get_tokens(theme)
-        self.page_setup_menu.setStyleSheet(f"""
-            QMenu {{ background: {tokens.bg_surface_elevated}; color: {tokens.text_primary};
-                border: 1px solid {tokens.border_medium}; border-radius: 4px; padding: 4px; }}
+        self.page_setup_menu.setStyleSheet("""
+            QMenu {
+                background: transparent;
+                border: none;
+                padding: 0px;
+            }
         """)
         self.page_setup_content.setStyleSheet(f"""
-            QWidget#pageSetupContent {{ background: {tokens.bg_surface_elevated}; color: {tokens.text_primary}; }}
+            QWidget#pageSetupContent {{
+                background: {tokens.bg_surface_elevated};
+                color: {tokens.text_primary};
+                border: 1px solid {tokens.border_medium};
+                border-radius: 8px;
+            }}
             QLabel {{ color: {tokens.text_secondary}; font-size: 12px; background: transparent; }}
             QLabel#pageSetupTitle {{ color: {tokens.text_primary}; font-size: 15px; font-weight: 650; padding-bottom: 2px; }}
             QComboBox, QToolButton {{ background: {tokens.bg_surface}; color: {tokens.text_primary}; border: 1px solid {tokens.border_medium}; border-radius: 4px; padding: 0 10px; text-align: left; }}

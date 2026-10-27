@@ -166,7 +166,9 @@ class AIPanel(QFrame):
         header.addStretch()
 
         self.btn_close = QPushButton()
-        self.btn_close.setFixedSize(32, 32)
+        self.btn_close.setObjectName("aiPanelCloseButton")
+        self.btn_close.setFixedSize(30, 30)
+        self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_close.setToolTip("Collapse AI Panel (Ctrl+Shift+A)")
         self.btn_close.clicked.connect(self.collapse_requested.emit)
         header.addWidget(self.btn_close)
@@ -198,6 +200,7 @@ class AIPanel(QFrame):
             button.setIcon(get_fa_icon(action.icon, self._current_theme, 14))
             if action.id == "change_tone":
                 tone_menu = QMenu(button)
+                tone_menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
                 for tone in ("Professional", "Formal", "Friendly", "Casual", "Confident", "Persuasive"):
                     tone_action = tone_menu.addAction(tone)
                     tone_action.triggered.connect(lambda _checked=False, value=tone: self._run_tone_action(value))
@@ -326,12 +329,29 @@ class AIPanel(QFrame):
                 color: {tokens.text_primary};
             }}
             QPlainTextEdit:focus {{
-                border: 1.5px solid {tokens.border_focus};
+                border: 1px solid {tokens.border_focus};
             }}
         """)
 
         self.btn_close.setIcon(get_fa_icon("xmark", theme, 12))
         self.btn_close.setIconSize(QSize(12, 12))
+        self.btn_close.setStyleSheet(f"""
+            QPushButton#aiPanelCloseButton {{
+                background-color: transparent;
+                border: 1px solid transparent;
+                border-radius: 6px;
+                color: {tokens.text_muted};
+            }}
+            QPushButton#aiPanelCloseButton:hover {{
+                background-color: {tokens.bg_surface_hover};
+                border-color: {tokens.border_medium};
+                color: {tokens.text_primary};
+            }}
+            QPushButton#aiPanelCloseButton:focus {{
+                border-color: {tokens.border_focus};
+                outline: none;
+            }}
+        """)
 
         for action in AI_ACTIONS:
             button = self.action_buttons[action.id]
@@ -762,9 +782,9 @@ class AIPanel(QFrame):
         self.btn_send.setEnabled(True)
         self.btn_stop.setEnabled(False)
         has_resp = bool(self.last_ai_response.strip())
-        self.btn_insert.setEnabled(has_resp and self._response_output == "editable_text")
+        self.btn_insert.setEnabled(has_resp)
         self.btn_insert.setText("Insert")
-        self.btn_replace.setEnabled(has_resp and self._response_output == "editable_text" and self._target_has_selection)
+        self.btn_replace.setEnabled(has_resp and bool(self._target_has_selection))
         self.btn_replace.setText("Replace")
         self.btn_copy.setEnabled(has_resp)
         self.btn_retry.setEnabled(bool(getattr(self, "_last_request", None)))

@@ -107,11 +107,11 @@ class FloatingLinkPreview(QFrame):
     edit_requested = pyqtSignal(str)   # emits url
     remove_requested = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, theme: str = None):
         super().__init__(parent)
         self.setObjectName("floatingLinkPreview")
         self.current_url = ""
-        self._current_theme = config.get("theme", "dark")
+        self._current_theme = theme or config.get("theme", "dark")
         self._init_ui()
         self.apply_theme(self._current_theme)
         self.hide()
@@ -156,7 +156,7 @@ class FloatingLinkPreview(QFrame):
         self.setStyleSheet(f"""
             QFrame#floatingLinkPreview {{
                 background-color: {tokens.bg_surface};
-                border: 1px solid {tokens.border_focus};
+                border: 1px solid {tokens.border_medium};
                 border-radius: 6px;
             }}
             QLabel {{
@@ -164,11 +164,12 @@ class FloatingLinkPreview(QFrame):
                 font-size: 11px;
                 font-weight: 500;
                 background: transparent;
+                border: none;
             }}
             QPushButton {{
                 background-color: transparent;
                 color: {tokens.text_primary};
-                border: none;
+                border: 1px solid transparent;
                 border-radius: 3px;
                 padding: 3px 6px;
                 font-size: 11px;
@@ -176,6 +177,11 @@ class FloatingLinkPreview(QFrame):
             QPushButton:hover {{
                 background-color: {tokens.bg_surface_hover};
                 color: {tokens.text_primary};
+                border-color: {tokens.border_medium};
+            }}
+            QPushButton:focus {{
+                border-color: {tokens.border_focus};
+                outline: none;
             }}
         """)
 

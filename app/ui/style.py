@@ -500,10 +500,18 @@ QScrollArea > QWidget > QWidget {{
 /* Top Ribbon & Toolbars */
 QToolBar#ribbonBar {{
     background-color: {t.bg_toolbar};
+    border: none;
     border-bottom: 1px solid {t.border_medium};
     padding: 5px 10px;
     spacing: 6px;
     min-height: 44px;
+}}
+
+QToolBar::separator {{
+    width: 1px;
+    height: 20px;
+    background-color: {t.border_subtle};
+    margin: 4px 6px;
 }}
 
 /* Tool Buttons: Unified baseline, perfect square capability */
@@ -537,7 +545,7 @@ QToolBar QToolButton:checked {{
 }}
 
 QToolBar QToolButton:focus {{
-    border: 2px solid {t.border_focus};
+    border: 1px solid {t.border_focus};
     outline: none;
 }}
 
@@ -688,7 +696,7 @@ QFrame#fontTextInputFrame QToolButton#btnAddText:disabled {{
 /* Sidebar Frame & Navigation */
 QFrame#sidebarFrame {{
     background-color: {t.bg_surface};
-    border-right: 1px solid {t.border_medium};
+    border: none;
 }}
 
 QScrollArea#sidebarScrollArea,
@@ -738,7 +746,7 @@ QTreeWidget::item:selected {{
 /* AI Panel Frame */
 QFrame#aiPanelFrame {{
     background-color: {t.bg_surface};
-    border-left: 1px solid {t.border_medium};
+    border: none;
 }}
 
 /* =========================================================================
@@ -768,7 +776,7 @@ QPushButton:pressed {{
 }}
 
 QPushButton:focus {{
-    border: 2px solid {t.border_focus};
+    border: 1px solid {t.border_focus};
     outline: none;
 }}
 
@@ -953,7 +961,7 @@ QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
 }}
 
 QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
-    border: 2px solid {t.border_focus};
+    border: 1px solid {t.border_focus};
     background-color: {t.bg_input_focus};
 }}
 
@@ -985,8 +993,24 @@ QComboBox:hover, QFontComboBox:hover {{
 
 QComboBox:focus, QFontComboBox:focus,
 QComboBox:on, QFontComboBox:on {{
-    border: 2px solid {t.border_focus};
+    border: 1px solid {t.border_focus};
     background-color: {t.bg_input_focus};
+}}
+
+QComboBox QLineEdit,
+QFontComboBox QLineEdit {{
+    background: transparent;
+    border: none;
+    padding: 0px;
+    margin: 0px;
+    color: {t.text_primary};
+}}
+
+QComboBox QLineEdit:focus,
+QFontComboBox QLineEdit:focus {{
+    background: transparent;
+    border: none;
+    outline: none;
 }}
 
 QComboBox:disabled, QFontComboBox:disabled {{
@@ -1019,7 +1043,12 @@ QComboBox::down-arrow:hover, QFontComboBox::down-arrow:hover {{
     border-top-color: {t.border_focus};
 }}
 
-/* Popup menu items */
+/* Popup container and menu items */
+QComboBoxPrivateContainer {{
+    background-color: transparent;
+    border: none;
+}}
+
 QComboBox QAbstractItemView, QFontComboBox QAbstractItemView {{
     background-color: {t.bg_surface};
     border: 1px solid {t.border_medium};
@@ -1187,16 +1216,21 @@ QMenu::separator {{
 }}
 
 /* Splitters & Resize Handles */
+QSplitter {{
+    background-color: transparent;
+    border: none;
+}}
+
 QSplitter::handle {{
     background-color: {t.border_medium};
 }}
 
 QSplitter::handle:horizontal {{
-    width: 2px;
+    width: 1px;
 }}
 
 QSplitter::handle:vertical {{
-    height: 2px;
+    height: 1px;
 }}
 
 QSplitter::handle:hover {{
