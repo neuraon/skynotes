@@ -242,17 +242,30 @@ class StorageManager:
 
         new_folder_id = self.create_folder(new_name, parent_id=parent_id)
 
-        # Duplicate notes in this folder
-        notes = self.get_notes(folder_id=folder_id)
-        for n in notes:
-            full_note = self.get_note(n["id"])
-            if full_note:
-                self.create_note(
-                    title=full_note["title"],
-                    folder_id=new_folder_id,
-                    content_html=full_note["content_html"],
-                    content_plain=full_note["content_plain"]
-                )
+        # Duplicate notes in this folder using a single SELECT (eliminates N+1 query problem)
+        notes = self.get_notes(folder_id=folder_id, include_content=True)
+        if notes:
+            with self.get_connection() as conn:
+                cur = conn.cursor()
+                now = _utc_now()
+                for full_note in notes:
+                    cur.execute(
+                        """
+                        INSERT INTO notes (title, folder_id, content_html, content_plain, source_path, page_border, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            full_note["title"],
+                            new_folder_id,
+                            full_note["content_html"],
+                            full_note["content_plain"],
+                            full_note.get("source_path"),
+                            full_note.get("page_border"),
+                            now,
+                            now,
+                        ),
+                    )
+                conn.commit()
 
         # Recursively duplicate child folders
         children = self.get_folders(parent_id=folder_id)
@@ -276,10 +289,11 @@ class StorageManager:
             conn.commit()
             return cur.lastrowid
 
-    def get_notes(self, folder_id=_UNSET, search_query=None, sort_by="updated_desc"):
+    def get_notes(self, folder_id=_UNSET, search_query=None, sort_by="updated_desc", include_content: bool = False):
         with self.get_connection() as conn:
             cur = conn.cursor()
-            query = "SELECT id, folder_id, title, is_pinned, created_at, updated_at FROM notes WHERE 1=1"
+            select_cols = "*" if include_content else "id, folder_id, title, is_pinned, created_at, updated_at"
+            query = f"SELECT {select_cols} FROM notes WHERE 1=1"
             params = []
 
             if folder_id is None:
