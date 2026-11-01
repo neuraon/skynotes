@@ -1,0 +1,322 @@
+@import "tailwindcss";
+
+*,
+*::before,
+*::after {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeSpeed;
+}
+
+body {
+  overscroll-behavior: none;
+  min-width: 320px;
+  background: linear-gradient(180deg, #f5fbff 0%, #eef8ff 100%);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+img,
+svg {
+  content-visibility: auto;
+}
+
+textarea {
+  font-family: inherit;
+}
+
+button,
+select,
+input,
+textarea {
+  font: inherit;
+}
+
+.skynote-tool-group {
+  display: inline-flex;
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid rgb(226 232 240);
+  border-radius: 0.75rem;
+  padding: 2px;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+}
+
+.skynote-tool-btn {
+  display: inline-flex;
+  height: 2rem;
+  min-width: 2rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  color: rgb(71 85 105);
+  padding: 0 0.45rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  user-select: none;
+}
+
+.skynote-tool-btn:hover {
+  background: rgb(241 245 249);
+  color: rgb(15 23 42);
+}
+
+.skynote-tool-btn:active {
+  transform: scale(0.96);
+}
+
+.skynote-tool-btn.active {
+  background: rgb(14 165 233);
+  color: #ffffff;
+  box-shadow: 0 1px 3px 0 rgba(14, 165, 233, 0.35);
+}
+
+.skynote-divider {
+  width: 1px;
+  height: 1.125rem;
+  background: rgb(226 232 240);
+  margin: 0 1px;
+  flex-shrink: 0;
+}
+
+.note-editor {
+  background: transparent;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.note-editor,
+.note-editor * {
+  line-height: 2rem;
+}
+
+.note-editor p,
+.note-editor div {
+  margin: 0;
+  min-height: 2rem;
+}
+
+.note-editor:empty::before {
+  content: attr(data-placeholder);
+  color: rgb(148 163 184);
+}
+
+.note-editor a {
+  color: rgb(2 132 199);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.note-editor a:hover {
+  color: rgb(3 105 161);
+}
+
+.note-editor ul,
+.note-editor ol {
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+
+.note-editor ul {
+  list-style-type: disc;
+  list-style-position: outside;
+}
+
+.note-editor ol {
+  list-style-type: decimal;
+  list-style-position: outside;
+}
+
+.note-editor li {
+  display: list-item;
+  margin: 0.125rem 0;
+}
+
+.note-editor [style*='font-size: x-small'],
+.note-editor font[size='1'] {
+  font-size: 0.75rem;
+}
+
+.note-editor [style*='font-size: small'],
+.note-editor font[size='2'] {
+  font-size: 0.875rem;
+}
+
+.note-editor [style*='font-size: medium'],
+.note-editor font[size='3'] {
+  font-size: 1rem;
+}
+
+.note-editor [style*='font-size: large'],
+.note-editor font[size='4'] {
+  font-size: 1.25rem;
+}
+
+.note-editor font[size='5'] {
+  font-size: 1.5rem;
+}
+
+.note-editor [style*='font-size: x-large'],
+.note-editor font[size='6'] {
+  font-size: 1.875rem;
+}
+
+.note-editor font[size='7'] {
+  font-size: 2.25rem;
+}
+
+.note-editor [style*='font-size'] {
+  line-height: 1.35;
+}
+
+.skynote-paper-ruled-editor {
+  background-color: #ffffff;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent calc(2rem - 1px),
+    rgb(186 230 253) calc(2rem - 1px),
+    rgb(186 230 253) 2rem
+  );
+  background-position: 0 0.5rem;
+  background-size: 100% 2rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+.skynote-a4-canvas {
+  background-color: #f1f5f9;
+  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.45) 1.25px, transparent 1.25px);
+  background-size: 24px 24px;
+  background-position: 0 0;
+}
+
+.skynote-paper-a4-editor {
+  background-color: #ffffff;
+  width: 100%;
+  max-width: 794px;
+  min-height: 1123px;
+  margin: 1.5rem auto;
+  padding: 3.5rem 3rem;
+  border-radius: 4px;
+  border: 1px solid rgb(226 232 240);
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 16px 36px -4px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.03);
+  position: relative;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+/* 4-sided page border */
+.skynote-paper-a4-editor.has-page-border {
+  border: 2px solid rgb(51 65 85);
+  box-shadow: 0 0 0 1px rgb(30 41 59 / 0.15), 0 8px 30px -4px rgba(0, 0, 0, 0.14);
+}
+
+.skynote-paper-a4-editor.has-page-border::after {
+  content: '';
+  position: absolute;
+  inset: 1.25rem;
+  border: 1.5px solid rgb(71 85 105 / 0.75);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.note-editor.has-page-border:not(.skynote-paper-a4-editor) {
+  border: 2px solid rgb(148 163 184);
+  box-shadow: 0 0 0 1px rgb(148 163 184 / 0.25);
+}
+
+@media (max-width: 640px) {
+  .skynote-paper-a4-editor {
+    margin: 0.5rem auto;
+    padding: 2rem 1.25rem;
+    min-height: 75vh;
+    border-radius: 12px;
+  }
+
+  .skynote-paper-a4-editor.has-page-border::after {
+    inset: 0.625rem;
+  }
+}
+
+.skynote-suggestion-hint {
+  position: fixed;
+  z-index: 50;
+  display: inline-flex;
+  max-width: min(20rem, calc(100vw - 2rem));
+  align-items: center;
+  gap: 0.45rem;
+  border-radius: 999px;
+  border: 1px solid rgb(186 230 253);
+  background: rgb(255 255 255 / 0.98);
+  box-shadow: 0 10px 25px -4px rgb(14 165 233 / 0.22), 0 2px 6px -1px rgb(0 0 0 / 0.08);
+  padding: 0.35rem 0.65rem;
+  color: rgb(14 116 144);
+  backdrop-filter: blur(8px);
+  user-select: none;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity 0.1s ease, transform 0.1s ease;
+  animation: skynote-pop-in 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: top left;
+}
+
+@keyframes skynote-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.skynote-suggestion-hint:hover {
+  background: rgb(240 249 255);
+  border-color: rgb(56 189 248);
+  transform: translateY(-1px);
+}
+
+.skynote-suggestion-hint:active {
+  transform: scale(0.97);
+}
+
+.skynote-suggestion-text {
+  font-size: 0.75rem;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+}
+
+.skynote-suggestion-key {
+  border-radius: 999px;
+  background: rgb(240 249 255);
+  border: 1px solid rgb(224 242 254);
+  padding: 0.15rem 0.45rem;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgb(2 132 199);
+}
+
+.skynote-floating-action {
+  bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 640px) {
+  .skynote-floating-action {
+    bottom: calc(2rem + env(safe-area-inset-bottom, 0px));
+  }
+}
