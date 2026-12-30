@@ -22,7 +22,7 @@
 
 Download the pre-built Windows installer directly:
 
-- **[Download SkyNotes for Windows (.exe)](https://drive.google.com/uc?export=download&id=1sLL4aOifWkh_tp7_x6fmpc94u_-BTBS4)**
+- **[Download SkyNotes for Windows (.exe)](https://github.com/neuraon/skynotes/releases/download/v1.0.0/SkynotesSetup.exe)**
 
 ---
 
